@@ -1,13 +1,14 @@
 --[[
-    MAKOS UI Library  v3.0
-    (formerly VexUI - the old `VexUI` global name still works as an alias)
+    VexUI v2.0  (FULL REWRITE - same public API, fixed + improved)
 
-    - Confirm-before-unload on the X button (turns every feature OFF, removes the whole hub)
-    - 8+ themes, live accent colour, config save/load (Flag = "name" on any element)
-    - New elements: ColorPicker, ProgressBar, Image, Code, Text/Label
-    - Rich notifications: types, actions, stacking, swipe, history, positions
-    - Search with keyboard navigation + recent items, tooltips, FPS/Ping widget
-    - Mobile: floating draggable open button, touch-friendly sizes, auto scale
+    Highlights
+      - Theme system: smooth tween, Accent color, 8 built-in themes, AddTheme/SetTheme/GetThemes
+      - Scrolling: AutomaticCanvasSize everywhere, no manual CanvasSize conflicts, touch-friendly
+      - Mobile: topbar-only dragging, bigger touch targets, auto scale on viewport change,
+                slider locks page scroll while dragging
+      - Search: jumps to the element and highlights it
+      - Notifications: stacking, progress bar, click to dismiss, optional Type
+      - No more global leaks, connections cleaned on Destroy, OnDestroy callback works
 ]]
 
 --// Services
@@ -16,10 +17,6 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
-local GuiService = game:GetService("GuiService")
-local ContentProvider = game:GetService("ContentProvider")
-local GuiInsetY = 0
-pcall(function() GuiInsetY = GuiService:GetGuiInset().Y end)
 
 local LocalPlayer = Players.LocalPlayer
 local IsTouch = UserInputService.TouchEnabled
@@ -32,11 +29,6 @@ local QuadOut, QuadIn, QuadInOut = Enum.EasingStyle.Quad, Enum.EasingStyle.Quad,
 local DirOut, DirIn = Enum.EasingDirection.Out, Enum.EasingDirection.In
 
 local DefaultH = IsMobile and 44 or 40
-
--- InputObject.Position does not include the GUI inset; our ScreenGui ignores the inset
-local function ScreenPos(input)
-    return Vector2.new(input.Position.X, input.Position.Y + GuiInsetY)
-end
 
 ----------------------------------------------------------------------
 -- Utility
@@ -186,8 +178,6 @@ local function ResolveIcon(icon)
     return result
 end
 
-local IconFallback = function() end
-
 local function SetIcon(img, icon)
     local r = ResolveIcon(icon)
     if typeof(r) == "table" then
@@ -195,16 +185,11 @@ local function SetIcon(img, icon)
         local off = r.ImageRectOffset or r.ImageRectPosition
         if off then img.ImageRectOffset = off end
         if r.ImageRectSize then img.ImageRectSize = r.ImageRectSize end
-        local f = img:FindFirstChild("MakosFallback")
-        if f then f:Destroy() end
         return true
     elseif typeof(r) == "string" then
         img.Image = r
-        local f = img:FindFirstChild("MakosFallback")
-        if f then f:Destroy() end
         return true
     end
-    if icon ~= nil and icon ~= "" then IconFallback(img, icon) end
     return false
 end
 
@@ -213,7 +198,7 @@ end
 ----------------------------------------------------------------------
 local UI = {
     Theme = nil, Themes = {}, Notifications = 0, IslandOpen = true,
-    Windows = {}, Version = "3.0.0", Window = nil,
+    Windows = {}, Version = "2.0.0", Window = nil,
 }
 local VexUI = { Objects = {}, Listeners = {} }
 
@@ -413,16 +398,6 @@ function UI:GetThemes()
 end
 function UI:OnThemeChanged(fn) table.insert(VexUI.Listeners, fn) end
 
-UI.AccentDefaults = {}
-function UI:SetAccent(c)
-    local theme = UI.Theme
-    if not UI.AccentDefaults[theme.Name] then UI.AccentDefaults[theme.Name] = theme.Accent end
-    if c == nil then c = UI.AccentDefaults[theme.Name] end
-    theme.Accent = c
-    UI.AccentOverride = (c ~= UI.AccentDefaults[theme.Name]) and c or nil
-    VexUI:UpdateTheme(nil, true)
-end
-
 ----------------------------------------------------------------------
 -- Small builders
 ----------------------------------------------------------------------
@@ -481,36 +456,6 @@ end
 ----------------------------------------------------------------------
 -- Rich text + inline icon helper
 ----------------------------------------------------------------------
-local FallbackGlyphs = {
-    x = "\u{D7}", minus = "\u{2013}", plus = "+", ["chevron-down"] = "v", ["chevron-up"] = "^",
-    ["chevron-right"] = ">", ["chevron-left"] = "<", check = "\u{221A}",
-}
-IconFallback = function(img, name)
-    pcall(function()
-        img.Image = ""
-        local old = img:FindFirstChild("MakosFallback")
-        if old then old:Destroy() end
-        local themeKey
-        local data = VexUI.Objects[img]
-        if data then themeKey = data.Properties.ImageColor3 end
-        local glyph = FallbackGlyphs[tostring(name)]
-        if glyph then
-            VexUI:Create("TextLabel", {
-                Name = "MakosFallback", Parent = img, Size = UDim2.new(1, 0, 1, 0), Text = glyph,
-                TextScaled = true, TextColor3 = img.ImageColor3, ZIndex = img.ZIndex,
-                ThemeID = themeKey and { TextColor3 = themeKey } or nil,
-            })
-        else
-            VexUI:Create("Frame", {
-                Name = "MakosFallback", Parent = img, AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.new(0.5, 0, 0.5, 0), Size = UDim2.new(0.34, 0, 0.34, 0),
-                BackgroundColor3 = img.ImageColor3, BackgroundTransparency = 0.35, ZIndex = img.ZIndex,
-                ThemeID = themeKey and { BackgroundColor3 = themeKey } or nil,
-            }, { VexUI:Create("UICorner", { CornerRadius = UDim.new(0.5, 0) }) })
-        end
-    end)
-end
-
 local RichTags = {
     b = true, i = true, u = true, s = true, br = true, font = true, stroke = true, mark = true,
     uppercase = true, smallcaps = true, sc = true, uc = true, p = true,
@@ -663,21 +608,15 @@ end
 ----------------------------------------------------------------------
 -- Screen / Island / Notifications (module level, usable before window)
 ----------------------------------------------------------------------
--- Re-execute safety: unload any previous MAKOS instance first
-pcall(function()
-    local g = getgenv()
-    local old = g.MAKOS or g.VexUI
-    if old and type(old.Unload) == "function" then old:Unload(true) end
-end)
 local GuiParent = GetGuiParent()
 pcall(function()
     for _, c in ipairs(GuiParent:GetChildren()) do
-        if c.Name == "MAKOS_Screen" or c.Name == "VexUI_Screen" then c:Destroy() end
+        if c.Name == "VexUI_Screen" then c:Destroy() end
     end
 end)
 
 local UIScreen = VexUI:Create("ScreenGui", {
-    Name = "MAKOS_Screen", ResetOnSpawn = false, IgnoreGuiInset = true,
+    Name = "VexUI_Screen", ResetOnSpawn = false, IgnoreGuiInset = true,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999,
 })
 UIScreen.Parent = GuiParent
@@ -704,40 +643,11 @@ local function ShowIsland(state)
     end
 end
 
-local NotifWidth = IsMobile and 250 or 290
-UI.NotificationHistory = {}
-UI.NotifySound = nil
-
+local NotifWidth = IsMobile and 240 or 280
 local NotifHolder = VexUI:Create("Frame", {
-    Parent = UIScreen, Size = UDim2.new(0, NotifWidth, 0, 0), AutomaticSize = AutoY,
-    BackgroundTransparency = 1, ZIndex = 120,
+    Parent = UIScreen, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 62),
+    Size = UDim2.new(0, NotifWidth, 0, 0), AutomaticSize = AutoY, BackgroundTransparency = 1, ZIndex = 120,
 }, { Utility:ListLayout("V", 8, nil, Enum.HorizontalAlignment.Center) })
-local NotifLayout = NotifHolder:FindFirstChildOfClass("UIListLayout")
-local NotifPosition = "TopCenter"
-
-local NotifPositions = {
-    TopCenter = { Anchor = Vector2.new(0.5, 0), Pos = UDim2.new(0.5, 0, 0, 62), Align = Enum.HorizontalAlignment.Center, Dir = 1 },
-    TopRight = { Anchor = Vector2.new(1, 0), Pos = UDim2.new(1, -14, 0, GuiInsetY + 10), Align = Enum.HorizontalAlignment.Right, Dir = 1 },
-    TopLeft = { Anchor = Vector2.new(0, 0), Pos = UDim2.new(0, 14, 0, GuiInsetY + 10), Align = Enum.HorizontalAlignment.Left, Dir = -1 },
-    BottomRight = { Anchor = Vector2.new(1, 1), Pos = UDim2.new(1, -14, 1, -14), Align = Enum.HorizontalAlignment.Right, Dir = 1 },
-    BottomLeft = { Anchor = Vector2.new(0, 1), Pos = UDim2.new(0, 14, 1, -14), Align = Enum.HorizontalAlignment.Left, Dir = -1 },
-    BottomCenter = { Anchor = Vector2.new(0.5, 1), Pos = UDim2.new(0.5, 0, 1, -14), Align = Enum.HorizontalAlignment.Center, Dir = 1 },
-}
-function UI:SetNotificationPosition(name)
-    local p = NotifPositions[name]
-    if not p then return false end
-    NotifPosition = name
-    NotifHolder.AnchorPoint = p.Anchor
-    NotifHolder.Position = p.Pos
-    NotifLayout.HorizontalAlignment = p.Align
-    return true
-end
-function UI:GetNotificationPositions()
-    return { "TopCenter", "TopRight", "TopLeft", "BottomCenter", "BottomRight", "BottomLeft" }
-end
-function UI:GetNotificationHistory() return UI.NotificationHistory end
-function UI:ClearNotificationHistory() UI.NotificationHistory = {} end
-UI:SetNotificationPosition("TopCenter")
 
 local NotifTypes = {
     Success = { Icon = "circle-check", Color = Color3.fromRGB(52, 211, 120) },
@@ -745,40 +655,18 @@ local NotifTypes = {
     Warning = { Icon = "triangle-alert", Color = Color3.fromRGB(255, 190, 60) },
     Info = { Icon = "info", Color = nil },
 }
-local ActiveNotifs = {}
 
 function UI:Notification(Config)
-    if type(Config) == "string" then Config = { Title = Config } end
     Config = Config or {}
     local N = {
-        Title = tostring(Config.Title or "Notification"), Desc = Config.Desc, Icon = Config.Icon,
-        Type = Config.Type, Persistent = Config.Persistent or false, Actions = Config.Actions,
+        Title = Config.Title or "Notification", Desc = Config.Desc, Icon = Config.Icon,
+        Duration = Config.Duration or 5, Type = Config.Type,
     }
-    local duration = Config.Duration
-    if duration == nil then duration = 5 end
-    if duration <= 0 or duration == math.huge then
-        N.Persistent = true
-        duration = 5
-    end
     local typeInfo = N.Type and NotifTypes[N.Type]
     if typeInfo and not N.Icon then N.Icon = typeInfo.Icon end
     local accentColor = typeInfo and typeInfo.Color or nil
 
-    table.insert(UI.NotificationHistory, 1, { Title = N.Title, Desc = N.Desc, Type = N.Type or "Info", Time = os.time() })
-    if #UI.NotificationHistory > 30 then table.remove(UI.NotificationHistory) end
-
-    local key = N.Title .. "|" .. tostring(N.Desc or "")
-    local existing = ActiveNotifs[key]
-    if existing and not existing.Dismissed and not N.Actions then
-        existing.Bump()
-        return existing.Handle
-    end
-
-    local sd = (NotifPositions[NotifPosition] and NotifPositions[NotifPosition].Dir) or 1
-    local state = { Dismissed = false, Count = 1, Remaining = duration, Held = false }
-    local Handle = {}
-
-    -- keep the stack small
+    -- cap stack
     local kids = {}
     for _, c in ipairs(NotifHolder:GetChildren()) do
         if c:IsA("Frame") then table.insert(kids, c) end
@@ -790,14 +678,14 @@ function UI:Notification(Config)
     })
     local Card = VexUI:Create("Frame", {
         Parent = Wrapper, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AutoY, ClipsDescendants = true,
-        BackgroundTransparency = 1, Position = UDim2.new(0, 40 * sd, 0, 0),
+        BackgroundTransparency = 1, Position = UDim2.new(0, 40, 0, 0),
         ThemeID = { BackgroundColor3 = "SideBar" },
     }, { Corner(14), GStroke({ Alt = true }) })
 
     local leftPad = N.Icon and 42 or 14
     local Inner = VexUI:Create("Frame", {
         Parent = Card, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AutoY, BackgroundTransparency = 1,
-    }, { Utility:ListLayout("V", 2), Utility:Padding({ top = 10, bottom = 14, left = 0, right = 30 }) })
+    }, { Utility:ListLayout("V", 2), Utility:Padding({ top = 10, bottom = 13, left = 0, right = 12 }) })
 
     CreateText(Inner, N.Title, { TextSize = 13, PaddingLeft = leftPad, LayoutOrder = 1 })
     if N.Desc and N.Desc ~= "" then
@@ -815,146 +703,35 @@ function UI:Notification(Config)
 
     local Bar = VexUI:Create("Frame", {
         Parent = Card, AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 0),
-        Size = UDim2.new(1, 0, 0, 2), ZIndex = 4, BackgroundTransparency = 0.2, Visible = not N.Persistent,
+        Size = UDim2.new(1, 0, 0, 2), ZIndex = 4, BackgroundTransparency = 0.2,
         BackgroundColor3 = accentColor,
         ThemeID = (not accentColor) and { BackgroundColor3 = "Accent" } or nil,
     })
 
     local Click = VexUI:Create("TextButton", { Parent = Card, Size = UDim2.new(1, 0, 1, 0), ZIndex = 10 })
 
-    -- action buttons
-    if type(N.Actions) == "table" and #N.Actions > 0 then
-        local Row = VexUI:Create("Frame", {
-            Parent = Inner, LayoutOrder = 3, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AutoY, BackgroundTransparency = 1,
-        }, {
-            Utility:ListLayout("H", 6), Utility:Padding({ top = 6, left = leftPad, right = 4 }),
-        })
-        for i, A in ipairs(N.Actions) do
-            local B = VexUI:Create("TextButton", {
-                Parent = Row, LayoutOrder = i, Size = UDim2.new(0, 0, 0, 24), AutomaticSize = AutoX,
-                Text = A.Text or "OK", TextSize = 11, ZIndex = 12, BackgroundTransparency = A.Primary and 0.1 or 0.3,
-                ThemeID = { BackgroundColor3 = A.Primary and "Accent" or "ElementColor", TextColor3 = "Text" },
-            }, { Corner(8), Utility:Padding({ left = 10, right = 10 }) })
-            B.Activated:Connect(function()
-                Safe(A.Callback)
-                state.Dismiss(1)
-            end)
-        end
-    end
-
-    -- count badge (x2, x3 ...)
-    local Badge
-    local function SetBadge()
-        if not Badge then
-            Badge = VexUI:Create("TextLabel", {
-                Parent = Card, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 8),
-                Size = UDim2.new(0, 0, 0, 16), AutomaticSize = AutoX, TextSize = 10, ZIndex = 6,
-                BackgroundTransparency = 0.2, ThemeID = { BackgroundColor3 = "Accent", TextColor3 = "Text" },
-            }, { Corner(8), Utility:Padding({ left = 6, right = 6 }) })
-        end
-        Badge.Text = "x" .. state.Count
-    end
-
-    local hb
-    local function Dismiss(dir)
-        if state.Dismissed then return end
-        state.Dismissed = true
+    local dismissed = false
+    local function Dismiss()
+        if dismissed then return end
+        dismissed = true
         UI.Notifications = math.max(0, UI.Notifications - 1)
-        if ActiveNotifs[key] == state then ActiveNotifs[key] = nil end
-        if hb then hb:Disconnect() hb = nil end
         if not Wrapper.Parent then return end
         local h = Wrapper.AbsoluteSize.Y
         Wrapper.AutomaticSize = AutoNone
         Wrapper.Size = UDim2.new(1, 0, 0, h)
-        local d = dir or sd
-        if d == 0 then d = sd end
-        Utility:TweenObject(Card, { Position = UDim2.new(0, d * (NotifWidth + 40), 0, 0), BackgroundTransparency = 1 }, 0.22)
-        Utility:TweenObject(Wrapper, { Size = UDim2.new(1, 0, 0, 0) }, 0.28)
-        task.delay(0.32, function() Wrapper:Destroy() end)
+        Utility:TweenObject(Card, { Position = UDim2.new(0, 40, 0, 0), BackgroundTransparency = 1 }, 0.2)
+        Utility:TweenObject(Wrapper, { Size = UDim2.new(1, 0, 0, 0) }, 0.25)
+        task.delay(0.3, function() Wrapper:Destroy() end)
     end
-    state.Dismiss = Dismiss
-    state.Bump = function()
-        state.Count = state.Count + 1
-        state.Remaining = duration
-        SetBadge()
-        Utility:TweenObject(Card, { Position = UDim2.new(0, 0, 0, -3) }, 0.08)
-        task.delay(0.1, function()
-            if not state.Dismissed then Utility:TweenObject(Card, { Position = UDim2.new(0, 0, 0, 0) }, 0.12) end
-        end)
-    end
-    Handle.Dismiss = function() Dismiss(sd) end
-    state.Handle = Handle
-    ActiveNotifs[key] = state
+    Click.Activated:Connect(Dismiss)
 
-    -- hover/hold pauses the timer; swipe sideways to dismiss; tap to dismiss
-    local hovering, dragging, startX, moved, dInput = false, false, 0, 0, nil
-    local moveConn, endConn
-    Click.MouseEnter:Connect(function() hovering = true state.Held = true end)
-    Click.MouseLeave:Connect(function() hovering = false if not dragging then state.Held = false end end)
-    Click.InputBegan:Connect(function(input)
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
-        dragging = true
-        state.Held = true
-        startX = input.Position.X
-        moved = 0
-        dInput = input
-        if moveConn then moveConn:Disconnect() end
-        if endConn then endConn:Disconnect() end
-        moveConn = UserInputService.InputChanged:Connect(function(i)
-            if not dragging then return end
-            if i.UserInputType == Enum.UserInputType.MouseMovement or i == dInput then
-                local dx = i.Position.X - startX
-                moved = math.max(moved, math.abs(dx))
-                Card.Position = UDim2.new(0, dx, 0, 0)
-                Card.BackgroundTransparency = math.clamp(0.05 + math.abs(dx) / (NotifWidth * 1.2), 0, 1)
-            end
-        end)
-        endConn = UserInputService.InputEnded:Connect(function(i)
-            if i == dInput or (i.UserInputType == Enum.UserInputType.MouseButton1 and dInput.UserInputType == Enum.UserInputType.MouseButton1) then
-                if moveConn then moveConn:Disconnect() moveConn = nil end
-                if endConn then endConn:Disconnect() endConn = nil end
-                dragging = false
-                state.Held = hovering
-                local dx = Card.Position.X.Offset
-                if math.abs(dx) > 70 then
-                    Dismiss(dx > 0 and 1 or -1)
-                elseif moved < 8 then
-                    Dismiss(sd)
-                else
-                    Utility:TweenObject(Card, { Position = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 0.05 }, 0.2)
-                end
-            end
-        end)
-    end)
-
-    UI.Notifications = UI.Notifications + 1
+    UI.Notifications += 1
     Utility:TweenObject(Card, { Position = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 0.05 }, 0.3, Enum.EasingStyle.Back, DirOut)
+    Bar.Size = UDim2.new(1, 0, 0, 2)
+    Utility:TweenObject(Bar, { Size = UDim2.new(0, 0, 0, 2) }, N.Duration, Enum.EasingStyle.Linear, DirIn)
+    task.delay(N.Duration, Dismiss)
 
-    if not N.Persistent then
-        hb = RunService.Heartbeat:Connect(function(dt)
-            if state.Dismissed or state.Held then return end
-            state.Remaining = state.Remaining - dt
-            Bar.Size = UDim2.new(math.clamp(state.Remaining / duration, 0, 1), 0, 0, 2)
-            if state.Remaining <= 0 then Dismiss(sd) end
-        end)
-    end
-
-    local snd = Config.Sound
-    if snd then
-        local id = (type(snd) == "string") and snd or UI.NotifySound
-        if id then
-            pcall(function()
-                local sound = Instance.new("Sound")
-                sound.SoundId = id
-                sound.Volume = 0.5
-                sound.Parent = UIScreen
-                sound:Play()
-                task.delay(3, function() sound:Destroy() end)
-            end)
-        end
-    end
-
-    return Handle
+    return { Dismiss = Dismiss }
 end
 
 ----------------------------------------------------------------------
@@ -990,78 +767,6 @@ local function HoverEffect(trigger, card, base, hover)
     trigger.MouseLeave:Connect(function()
         Utility:TweenObject(card, { BackgroundTransparency = base }, 0.12)
     end)
-end
-
--- Tooltips -------------------------------------------------------------
-local TooltipFrame = VexUI:Create("Frame", {
-    Parent = UIScreen, AutomaticSize = AutoXY, Size = UDim2.new(), Visible = false, ZIndex = 300,
-    BackgroundTransparency = 0.05, ThemeID = { BackgroundColor3 = "SideBar" },
-}, { Corner(8), GStroke({ Alt = true }), Utility:Padding({ top = 5, bottom = 5, left = 8, right = 8 }) })
-local TooltipLabel = VexUI:Create("TextLabel", {
-    Parent = TooltipFrame, AutomaticSize = AutoXY, Size = UDim2.new(), TextSize = 11, TextWrapped = true,
-    RichText = true, TextXAlignment = Left, ThemeID = { TextColor3 = "Text" },
-}, { VexUI:Create("UISizeConstraint", { MaxSize = Vector2.new(230, 1000) }) })
-local tipToken, tipConn = 0, nil
-local function MoveTip()
-    local mp = UserInputService:GetMouseLocation()
-    TooltipFrame.Position = UDim2.new(0, mp.X + 14, 0, mp.Y + 16)
-end
-local function AttachTooltip(gui, text)
-    gui.MouseEnter:Connect(function()
-        tipToken = tipToken + 1
-        local my = tipToken
-        task.delay(0.4, function()
-            if my ~= tipToken then return end
-            TooltipLabel.Text = tostring(text)
-            MoveTip()
-            TooltipFrame.Visible = true
-            if tipConn then tipConn:Disconnect() end
-            tipConn = UserInputService.InputChanged:Connect(function(i)
-                if i.UserInputType == Enum.UserInputType.MouseMovement then MoveTip() end
-            end)
-        end)
-    end)
-    gui.MouseLeave:Connect(function()
-        tipToken = tipToken + 1
-        TooltipFrame.Visible = false
-        if tipConn then tipConn:Disconnect() tipConn = nil end
-    end)
-end
-
--- Ripple effect ---------------------------------------------------------
-local function Ripple(card)
-    pcall(function()
-        local ap, as = card.AbsolutePosition, card.AbsoluteSize
-        local x, y = as.X / 2, as.Y / 2
-        if UserInputService.MouseEnabled then
-            local mp = UserInputService:GetMouseLocation()
-            x = math.clamp(mp.X - ap.X, 0, as.X)
-            y = math.clamp(mp.Y - ap.Y, 0, as.Y)
-        end
-        local sc = math.max(Utility.Scale, 0.01)
-        local d = (math.max(as.X, as.Y) * 1.6) / sc
-        local c = VexUI:Create("Frame", {
-            Parent = card, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, x / sc, 0, y / sc),
-            Size = UDim2.new(0, 0, 0, 0), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.82, ZIndex = 4,
-        }, { VexUI:Create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-        Utility:TweenObject(c, { Size = UDim2.new(0, d, 0, d), BackgroundTransparency = 1 }, 0.55, QuadOut, DirOut)
-        task.delay(0.6, function() c:Destroy() end)
-    end)
-end
-
--- Config value encoding ---------------------------------------------------
-local function EncodeValue(v)
-    if typeof(v) == "Color3" then return { __color = { v.R, v.G, v.B } } end
-    if type(v) == "table" then
-        local t = {}
-        for i, x in ipairs(v) do t[i] = x end
-        return t
-    end
-    return v
-end
-local function DecodeValue(v)
-    if type(v) == "table" and v.__color then return Color3.new(v.__color[1], v.__color[2], v.__color[3]) end
-    return v
 end
 
 local function FinishElement(ctx, el, Card, entry, Title, Desc)
@@ -1126,7 +831,6 @@ Builders.Button = function(ctx, Config)
 
     TRG.Activated:Connect(function()
         if Button.Locked then return end
-        Ripple(Card)
         Safe(Button.Callback)
         Utility:TweenObject(Card, { BackgroundTransparency = colored and 0 or 0.1 }, 0.08)
         Utility:TweenObject(Icon, { Size = UDim2.new(0, 16, 0, 16) }, 0.08)
@@ -1265,12 +969,10 @@ Builders.Toggle = function(ctx, Config)
     TRG.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then release() end end)
     TRG.Activated:Connect(function()
         if Togglee.Locked then return end
-        Ripple(Card)
         Togglee:SetValue(not Val)
     end)
 
     Visual(Val, false)
-    table.insert(ctx.Window.AllElements, Togglee)
     Safe(Togglee.Callback, Val)
 
     local entry = ctx:Register({ Title = Togglee.Title, Desc = Togglee.Desc, Icon = "toggle-left", Type = "Toggle", Frame = Card })
@@ -1532,7 +1234,6 @@ Builders.Dropdown = function(ctx, Config)
 
     TRG.Activated:Connect(function()
         if Dropdown.Locked then return end
-        Ripple(Header)
         if DropOpen then closeDropdown() else openDropdown() end
     end)
 
@@ -1696,30 +1397,17 @@ Builders.Input = function(ctx, Config)
 end
 
 -- KEYBIND --------------------------------------------------------------
-local ModifierKeys = { "LeftControl", "RightControl", "LeftShift", "RightShift", "LeftAlt", "RightAlt" }
-local function IsModifier(name)
-    for _, m in ipairs(ModifierKeys) do if m == name then return true end end
-    return false
-end
-local function PrettyKey(v)
-    v = tostring(v)
-    v = v:gsub("LeftControl", "Ctrl"):gsub("RightControl", "RCtrl"):gsub("LeftShift", "Shift")
-    v = v:gsub("RightShift", "RShift"):gsub("LeftAlt", "Alt"):gsub("RightAlt", "RAlt")
-    return v
-end
-
 Builders.Keybind = function(ctx, Config)
     local Keybind = {
         Title = Config.Title or "Keybind", Desc = Config.Desc, Value = Config.Value or "F", Locked = Config.Locked,
         Callback = Config.Callback or function() end, OnPress = Config.OnPress, SizeY = Config.SizeY or DefaultH,
-        Combo = Config.Combo or false,
     }
-    local Card, Inner = NewCard(ctx, Keybind.SizeY, { Reserve = 110 })
+    local Card, Inner = NewCard(ctx, Keybind.SizeY, { Reserve = 90 })
     local Title, Desc = Utility:ElText(Inner, Keybind.Title, Keybind.Desc)
 
     local KeyBtn = VexUI:Create("TextButton", {
         Parent = Card, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0),
-        Size = UDim2.new(0, 30, 0, 24), AutomaticSize = AutoX, TextSize = 11, Text = PrettyKey(Keybind.Value),
+        Size = UDim2.new(0, 30, 0, 24), AutomaticSize = AutoX, TextSize = 11, Text = Keybind.Value,
         BackgroundTransparency = 0.2, ZIndex = 6,
         ThemeID = { BackgroundColor3 = "Placeholder", TextColor3 = "Text" },
     }, { Corner(8), GStroke({ Alt = true }), Utility:Padding({ left = 9, right = 9 }) })
@@ -1730,49 +1418,27 @@ Builders.Keybind = function(ctx, Config)
         listening = true
         KeyBtn.Text = "..."
         conn = UserInputService.InputBegan:Connect(function(input)
-            if input.KeyCode == Enum.KeyCode.Unknown then return end
-            local kc = input.KeyCode.Name
-            if Keybind.Combo and IsModifier(kc) then return end
-            conn:Disconnect()
-            listening = false
-            local name
-            if kc == "Escape" then
-                name = Keybind.Value
-            elseif Keybind.Combo then
-                local parts = {}
-                for _, m in ipairs(ModifierKeys) do
-                    if UserInputService:IsKeyDown(Enum.KeyCode[m]) then table.insert(parts, m) end
-                end
-                table.insert(parts, kc)
-                name = table.concat(parts, "+")
-            else
-                name = kc
+            if input.KeyCode ~= Enum.KeyCode.Unknown then
+                conn:Disconnect()
+                listening = false
+                local name = input.KeyCode == Enum.KeyCode.Escape and Keybind.Value or input.KeyCode.Name
+                KeyBtn.Text = name
+                Keybind.Value = name
+                Safe(Keybind.Callback, name)
             end
-            KeyBtn.Text = PrettyKey(name)
-            Keybind.Value = name
-            Safe(Keybind.Callback, name)
         end)
     end)
 
-    local function Matches(input)
-        local parts = string.split(tostring(Keybind.Value), "+")
-        if input.KeyCode.Name ~= parts[#parts] then return false end
-        for i = 1, #parts - 1 do
-            local ok, kc = pcall(function() return Enum.KeyCode[parts[i]] end)
-            if not ok or not UserInputService:IsKeyDown(kc) then return false end
-        end
-        return true
-    end
     local pressConn
     if Keybind.OnPress then
         pressConn = ctx.Window:_Connect(UserInputService.InputBegan, function(input, gp)
             if gp or listening or Keybind.Locked then return end
-            if Matches(input) then Safe(Keybind.OnPress) end
+            if input.KeyCode.Name == Keybind.Value then Safe(Keybind.OnPress) end
         end)
     end
 
     function Keybind:SetValue(Val)
-        KeyBtn.Text = PrettyKey(Val)
+        KeyBtn.Text = Val
         Keybind.Value = Val
         Safe(Keybind.Callback, Val)
     end
@@ -1834,310 +1500,6 @@ Builders.Paragraph = function(ctx, Config)
     FinishElement(ctx, Paragraph, Card, entry, Title, Desc)
     return Paragraph
 end
-
--- COLOR PICKER ---------------------------------------------------------
-Builders.ColorPicker = function(ctx, Config)
-    local CP = {
-        Title = Config.Title or "Color Picker", Desc = Config.Desc, Locked = Config.Locked,
-        Default = Config.Default or Config.Value or Color3.fromRGB(255, 255, 255),
-        Callback = Config.Callback or function() end, SizeY = Config.SizeY or DefaultH,
-    }
-    local Holder = VexUI:Create("Frame", {
-        Parent = ctx.Parent, BackgroundTransparency = 1, AutomaticSize = AutoY, Size = UDim2.new(1, 0, 0, CP.SizeY),
-    }, { Utility:ListLayout("V", 0) })
-    local hctx = setmetatable({ Parent = Holder }, { __index = ctx })
-    local Header, Inner = NewCard(hctx, CP.SizeY, { Reserve = 64, LayoutOrder = 1 })
-    local Title, Desc = Utility:ElText(Inner, CP.Title, CP.Desc)
-
-    local Swatch = VexUI:Create("Frame", {
-        Parent = Header, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0),
-        Size = UDim2.new(0, 38, 0, 22), BackgroundColor3 = CP.Default,
-    }, { Corner(8), VexUI:Create("UIStroke", { Thickness = 1, Transparency = 0.5, Color = Color3.new(1, 1, 1) }) })
-    local TRG = VexUI:Create("TextButton", { Parent = Header, Size = UDim2.new(1, 0, 1, 0), ZIndex = 5 })
-    HoverEffect(TRG, Header, 0.5, 0.38)
-
-    local PH = 172
-    local PanelHolder = VexUI:Create("Frame", {
-        Parent = Holder, LayoutOrder = 2, Size = UDim2.new(1, 0, 0, 0), ClipsDescendants = true, BackgroundTransparency = 1,
-    })
-    local Panel = VexUI:Create("Frame", {
-        Parent = PanelHolder, Position = UDim2.new(0, 0, 0, 4), Size = UDim2.new(1, 0, 0, PH - 8),
-        BackgroundTransparency = 0.5, ThemeID = { BackgroundColor3 = "ElementColor" },
-    }, { Corner(14), GStroke({ Alt = true }) })
-
-    local SV = VexUI:Create("Frame", {
-        Parent = Panel, Position = UDim2.new(0, 10, 0, 10), Size = UDim2.new(1, -52, 0, 112),
-        BackgroundColor3 = Color3.new(1, 0, 0), ClipsDescendants = true, Active = true,
-    }, { Corner(8) })
-    VexUI:Create("Frame", {
-        Parent = SV, Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.new(1, 1, 1),
-    }, { VexUI:Create("UIGradient", { Transparency = NumberSequence.new(0, 1) }) })
-    VexUI:Create("Frame", {
-        Parent = SV, Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.new(0, 0, 0),
-    }, { VexUI:Create("UIGradient", { Rotation = 90, Transparency = NumberSequence.new(1, 0) }) })
-    local SVCursor = VexUI:Create("Frame", {
-        Parent = SV, AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.new(0, 12, 0, 12),
-        BackgroundTransparency = 1, ZIndex = 5,
-    }, { Corner(6), VexUI:Create("UIStroke", { Thickness = 2, Color = Color3.new(1, 1, 1) }) })
-
-    local HueBar = VexUI:Create("Frame", {
-        Parent = Panel, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 10),
-        Size = UDim2.new(0, 24, 0, 112), BackgroundColor3 = Color3.new(1, 1, 1), Active = true,
-    }, {
-        Corner(8),
-        VexUI:Create("UIGradient", {
-            Rotation = 90,
-            Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
-                ColorSequenceKeypoint.new(1 / 6, Color3.fromRGB(255, 255, 0)),
-                ColorSequenceKeypoint.new(2 / 6, Color3.fromRGB(0, 255, 0)),
-                ColorSequenceKeypoint.new(3 / 6, Color3.fromRGB(0, 255, 255)),
-                ColorSequenceKeypoint.new(4 / 6, Color3.fromRGB(0, 0, 255)),
-                ColorSequenceKeypoint.new(5 / 6, Color3.fromRGB(255, 0, 255)),
-                ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)),
-            }),
-        }),
-    })
-    local HueCursor = VexUI:Create("Frame", {
-        Parent = HueBar, AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.new(1, 4, 0, 6),
-        BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 5,
-    }, { Corner(3), VexUI:Create("UIStroke", { Thickness = 1, Color = Color3.new(0, 0, 0), Transparency = 0.4 }) })
-
-    local HexFrame = VexUI:Create("Frame", {
-        Parent = Panel, Position = UDim2.new(0, 10, 0, 130), Size = UDim2.new(1, -20, 0, 28),
-        BackgroundTransparency = 0.3, ThemeID = { BackgroundColor3 = "Placeholder" },
-    }, { Corner(10), GStroke({ Alt = true }) })
-    local HexBox = VexUI:Create("TextBox", {
-        Parent = HexFrame, Size = UDim2.new(1, 0, 1, 0), TextSize = 12, Text = "#FFFFFF", ClearTextOnFocus = false,
-        ZIndex = 3, ThemeID = { TextColor3 = "Text" },
-    })
-
-    local h, sat, val = CP.Default:ToHSV()
-    local function current() return Color3.fromHSV(h, sat, val) end
-    local function visuals()
-        local c = current()
-        SV.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
-        SVCursor.Position = UDim2.new(sat, 0, 1 - val, 0)
-        HueCursor.Position = UDim2.new(0.5, 0, h, 0)
-        Swatch.BackgroundColor3 = c
-        if not HexBox:IsFocused() then
-            HexBox.Text = string.format("#%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
-        end
-    end
-    visuals()
-
-    local lastFire
-    local function apply(silent)
-        visuals()
-        if not silent then
-            local c = current()
-            if c ~= lastFire then
-                lastFire = c
-                Safe(CP.Callback, c)
-            end
-        end
-    end
-
-    local moveConn, endConn, activeInput
-    local function stop()
-        if moveConn then moveConn:Disconnect() moveConn = nil end
-        if endConn then endConn:Disconnect() endConn = nil end
-        activeInput = nil
-        ctx.Scroll.ScrollingEnabled = true
-    end
-    local function beginDrag(kind, input)
-        if CP.Locked then return end
-        stop()
-        activeInput = input
-        ctx.Scroll.ScrollingEnabled = false
-        local function update(i)
-            local p = ScreenPos(i)
-            if kind == "sv" then
-                sat = math.clamp((p.X - SV.AbsolutePosition.X) / math.max(SV.AbsoluteSize.X, 1), 0, 1)
-                val = 1 - math.clamp((p.Y - SV.AbsolutePosition.Y) / math.max(SV.AbsoluteSize.Y, 1), 0, 1)
-            else
-                h = math.clamp((p.Y - HueBar.AbsolutePosition.Y) / math.max(HueBar.AbsoluteSize.Y, 1), 0, 0.999)
-            end
-            apply(false)
-        end
-        update(input)
-        moveConn = UserInputService.InputChanged:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseMovement or i == activeInput then update(i) end
-        end)
-        endConn = UserInputService.InputEnded:Connect(function(i)
-            if i == activeInput
-                or (i.UserInputType == Enum.UserInputType.MouseButton1 and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1) then
-                stop()
-            end
-        end)
-    end
-    local function isPress(input)
-        return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
-    end
-    SV.InputBegan:Connect(function(input) if isPress(input) then beginDrag("sv", input) end end)
-    HueBar.InputBegan:Connect(function(input) if isPress(input) then beginDrag("hue", input) end end)
-
-    HexBox.FocusLost:Connect(function()
-        local t = HexBox.Text:gsub("[^%x]", "")
-        if #t == 6 and not CP.Locked then
-            local r, g, b = tonumber(t:sub(1, 2), 16), tonumber(t:sub(3, 4), 16), tonumber(t:sub(5, 6), 16)
-            h, sat, val = Color3.fromRGB(r, g, b):ToHSV()
-            apply(false)
-        else
-            visuals()
-        end
-    end)
-
-    local open = false
-    TRG.Activated:Connect(function()
-        if CP.Locked then return end
-        Ripple(Header)
-        open = not open
-        Utility:TweenObject(PanelHolder, { Size = UDim2.new(1, 0, 0, open and PH or 0) }, 0.25, QuadInOut)
-    end)
-
-    function CP:SetValue(c, silent)
-        h, sat, val = c:ToHSV()
-        apply(silent)
-    end
-    function CP:GetValue() return current() end
-    function CP:Collapse() open = false Utility:TweenObject(PanelHolder, { Size = UDim2.new(1, 0, 0, 0) }, 0.2) end
-    CP._Cleanup = stop
-
-    Safe(CP.Callback, current())
-    local entry = ctx:Register({ Title = CP.Title, Desc = CP.Desc, Icon = "palette", Type = "ColorPicker", Frame = Holder })
-    FinishElement(ctx, CP, Header, entry, Title, Desc)
-    CP.Root = Holder
-    function CP:Close()
-        for i, e in ipairs(ctx.Window.SearchIndex) do
-            if e == entry then table.remove(ctx.Window.SearchIndex, i) break end
-        end
-        stop()
-        Holder:Destroy()
-    end
-    return CP
-end
-
--- PROGRESS BAR ---------------------------------------------------------
-Builders.ProgressBar = function(ctx, Config)
-    local PB = {
-        Title = Config.Title or "Progress", Desc = Config.Desc, Min = Config.Min or 0, Max = Config.Max or 100,
-        Value = Config.Value or 0, Suffix = Config.Suffix or "%", ShowValue = Config.ShowValue ~= false,
-        Color = ResolveColor(Config.Color), SizeY = Config.SizeY or (DefaultH + 8),
-    }
-    local Card, Inner = NewCard(ctx, PB.SizeY, { Reserve = 64 })
-    local Title, Desc = Utility:ElText(Inner, PB.Title, PB.Desc)
-
-    local TrackHolder = VexUI:Create("Frame", {
-        Parent = Inner, LayoutOrder = 3, Size = UDim2.new(1, 0, 0, 12), BackgroundTransparency = 1,
-    }, { Utility:Padding({ left = 12, right = 12, top = 3 }) })
-    local Track = VexUI:Create("Frame", {
-        Parent = TrackHolder, Size = UDim2.new(1, 0, 0, 6), BackgroundTransparency = 0.1,
-        ThemeID = { BackgroundColor3 = "Placeholder" },
-    }, { Corner(4) })
-    local Fill = VexUI:Create("Frame", {
-        Parent = Track, Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = PB.Color,
-        ThemeID = (not PB.Color) and { BackgroundColor3 = "Accent" } or nil,
-    }, { Corner(4) })
-    local ValueLabel = VexUI:Create("TextLabel", {
-        Parent = Card, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 10), Size = UDim2.new(0, 50, 0, 18),
-        TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, Visible = PB.ShowValue, ZIndex = 3,
-        ThemeID = { TextColor3 = "Text" },
-    })
-
-    local function alpha(v)
-        local range = PB.Max - PB.Min
-        return range == 0 and 0 or math.clamp((v - PB.Min) / range, 0, 1)
-    end
-    local function visual(animate)
-        local a = alpha(PB.Value)
-        if animate then
-            Utility:TweenObject(Fill, { Size = UDim2.new(a, 0, 1, 0) }, 0.3, QuadOut, DirOut)
-        else
-            Fill.Size = UDim2.new(a, 0, 1, 0)
-        end
-        ValueLabel.Text = tostring(math.floor(PB.Value * 10 + 0.5) / 10) .. PB.Suffix
-    end
-    visual(false)
-
-    function PB:SetValue(v) PB.Value = v visual(true) end
-    function PB:GetValue() return PB.Value end
-    function PB:SetMax(v) PB.Max = v visual(true) end
-    function PB:SetMin(v) PB.Min = v visual(true) end
-
-    local entry = ctx:Register({ Title = PB.Title, Desc = PB.Desc, Icon = "gauge", Type = "ProgressBar", Frame = Card })
-    FinishElement(ctx, PB, Card, entry, Title, Desc)
-    return PB
-end
-
--- IMAGE ----------------------------------------------------------------
-Builders.Image = function(ctx, Config)
-    local Img = {
-        Image = Config.Image or Config.Url or "", SizeY = Config.SizeY or 120, Title = Config.Title, Desc = Config.Desc,
-        ScaleType = Config.ScaleType or "Crop", Corner = Config.Corner or 14,
-    }
-    local Holder = VexUI:Create("Frame", {
-        Parent = ctx.Parent, BackgroundTransparency = 1, AutomaticSize = AutoY, Size = UDim2.new(1, 0, 0, Img.SizeY),
-    }, { Utility:ListLayout("V", 3) })
-    local Pic = VexUI:Create("ImageLabel", {
-        Parent = Holder, LayoutOrder = 1, Size = UDim2.new(1, 0, 0, Img.SizeY), Image = Img.Image,
-        ScaleType = Enum.ScaleType[Img.ScaleType] or Enum.ScaleType.Crop, BackgroundTransparency = 0.5,
-        ThemeID = { BackgroundColor3 = "ElementColor" },
-    }, { Corner(Img.Corner), GStroke() })
-    local Cap
-    if Img.Title or Img.Desc then
-        Cap = Utility:ElText(Holder, Img.Title or "", Img.Desc)
-    end
-    function Img:SetImage(v) Pic.Image = v Img.Image = v end
-    function Img:SetSize(v) Pic.Size = UDim2.new(1, 0, 0, v) end
-    function Img:Close() Holder:Destroy() end
-    Img.Root = Holder
-    ctx:Register({ Title = Img.Title or "Image", Desc = Img.Desc, Icon = "image", Type = "Image", Frame = Holder })
-    return Img
-end
-
--- CODE / COPY BOX ------------------------------------------------------
-Builders.Code = function(ctx, Config)
-    local Code = {
-        Title = Config.Title, Text = Config.Code or Config.Text or "", Copy = Config.Copy ~= false,
-        Desc = Config.Desc,
-    }
-    local Card, Inner = NewCard(ctx, 40, {})
-    local Title, Desc = Utility:ElText(Inner, Code.Title or "Code", Code.Desc)
-    Title.SetVisible(Code.Title ~= nil)
-
-    local Holder = VexUI:Create("Frame", {
-        Parent = Inner, LayoutOrder = 3, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AutoY, BackgroundTransparency = 1,
-    }, { Utility:Padding({ left = 12, right = 12, top = 4 }) })
-    local Box = VexUI:Create("Frame", {
-        Parent = Holder, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AutoY, BackgroundTransparency = 0.3,
-        ThemeID = { BackgroundColor3 = "Placeholder" },
-    }, { Corner(10), Utility:Padding({ top = 8, bottom = 8, left = 10, right = Code.Copy and 62 or 10 }) })
-    local CodeLabel = VexUI:Create("TextLabel", {
-        Parent = Box, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AutoY, Text = Code.Text, TextSize = 11,
-        TextWrapped = true, RichText = false, TextXAlignment = Left, TextYAlignment = Enum.TextYAlignment.Top,
-        FontFace = Font.fromEnum(Enum.Font.Code), ThemeID = { TextColor3 = "Text" },
-    })
-    if Code.Copy then
-        local CopyBtn = VexUI:Create("TextButton", {
-            Parent = Holder, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 10), Size = UDim2.new(0, 48, 0, 22),
-            Text = "Copy", TextSize = 11, ZIndex = 6, BackgroundTransparency = 0.1,
-            ThemeID = { BackgroundColor3 = "Accent", TextColor3 = "Text" },
-        }, { Corner(8) })
-        CopyBtn.Activated:Connect(function()
-            local ok = pcall(function() setclipboard(Code.Text) end)
-            CopyBtn.Text = ok and "Copied!" or "Failed"
-            if ok then UI:Notification({ Title = "Copied to clipboard", Type = "Success", Duration = 1.5 }) end
-            task.delay(1, function() CopyBtn.Text = "Copy" end)
-        end)
-    end
-    function Code:SetCode(t) Code.Text = t CodeLabel.Text = t end
-    function Code:GetCode() return Code.Text end
-    local entry = ctx:Register({ Title = Code.Title or "Code", Desc = Code.Desc, Icon = "code", Type = "Code", Frame = Card })
-    FinishElement(ctx, Code, Card, entry, Title, Desc)
-    return Code
-end
-Builders.Copy = Builders.Code
 
 -- TEXT / LABEL ---------------------------------------------------------
 Builders.Text = function(ctx, Config)
@@ -2262,13 +1624,6 @@ local function AttachElementMethods(obj, ctx)
         obj[name] = function(_, cfg)
             local ok, res = pcall(builder, ctx, cfg or {})
             if ok then
-                if type(cfg) == "table" and type(res) == "table" then
-                    if cfg.Tooltip and rawget(res, "Root") then AttachTooltip(res.Root, cfg.Tooltip) end
-                    if cfg.Flag and ctx.Window.Flags then
-                        ctx.Window.Flags[cfg.Flag] = res
-                        res.Flag = cfg.Flag
-                    end
-                end
                 if name == "Section" or name == "Group" then return ContainerCompat(res) end
                 return Compat(res)
             end
@@ -2460,7 +1815,7 @@ function UI:CreateWindow(Config)
     local wy = reqSize and reqSize.Y.Offset or 360
 
     local Window = {
-        Name = Config.Name or "MAKOS", Author = Config.Author, Icon = Config.Icon,
+        Name = Config.Name or "VexUI", Author = Config.Author, Icon = Config.Icon,
         ToggleKey = Config.ToggleKey or Enum.KeyCode.F,
         Transparent = Config.Transparent or false,
         Theme = Config.Theme or "Dark", Folder = Config.Folder, KeySystem = Config.KeySystem,
@@ -2475,8 +1830,7 @@ function UI:CreateWindow(Config)
         User = Config.User or {},
         Tabs = {}, TabList = {}, TabOrder = {}, SearchIndex = {}, AllElements = {}, CurrentTab = {},
         IslandOpen = true, _Connections = {}, _OnDestroy = Config.OnDestroy or function() end,
-        _ManualScale = false, Flags = {}, _Recent = {}, _Cleanups = {}, _TopToggles = {},
-        ConfirmOnClose = (Config.ConfirmOnClose == nil) and true or Config.ConfirmOnClose,
+        _ManualScale = false,
     }
     if type(Window.ToggleKey) == "string" then
         Window.ToggleKey = Enum.KeyCode[Window.ToggleKey] or Enum.KeyCode.F
@@ -2506,14 +1860,12 @@ function UI:CreateWindow(Config)
     -- Key system -------------------------------------------------------
     if Window.KeySystem and Window.KeySystem.KeyValidator then
         local KS = Window.KeySystem
-        local folder = "MAKOS/" .. (Window.Folder or "Temp")
+        local folder = "VexUI/" .. (Window.Folder or "Temp")
         local keyPath = folder .. "/key.json"
-        local oldKeyPath = "VexUI/" .. (Window.Folder or "Temp") .. "/key.json"
         local saved
         pcall(function()
-            if not isfolder("MAKOS") then makefolder("MAKOS") end
+            if not isfolder("VexUI") then makefolder("VexUI") end
             if not isfolder(folder) then makefolder(folder) end
-            if not isfile(keyPath) and isfile(oldKeyPath) then writefile(keyPath, readfile(oldKeyPath)) end
             if isfile(keyPath) then saved = HttpService:JSONDecode(readfile(keyPath)).key end
         end)
 
@@ -2544,10 +1896,7 @@ function UI:CreateWindow(Config)
                 Size = UDim2.new(0, 22, 0, 22), ThemeID = { ImageColor3 = "IconColor" }, ZIndex = 3,
             })
             SetIcon(Cross, "x")
-            Cross.Activated:Connect(function()
-                pcall(function() getgenv().MAKOS = nil getgenv().VexUI = nil end)
-                UIScreen:Destroy()
-            end)
+            Cross.Activated:Connect(function() UIScreen:Destroy() end)
 
             local BoxFrame = VexUI:Create("Frame", {
                 Parent = KeyPanel, Position = UDim2.new(0, 16, 0, 78), Size = UDim2.new(1, -32, 0, 32),
@@ -2607,34 +1956,6 @@ function UI:CreateWindow(Config)
         Corner(18), GStroke({ Thickness = 1, Alt = true }), VexUI:Create("UIScale", { Scale = 1 }),
     })
     local MainScale = Main:FindFirstChildOfClass("UIScale")
-
-    local Shadow = VexUI:Create("ImageLabel", {
-        Name = "MakosShadow", Parent = UIScreen, Image = "rbxassetid://5028857084", ImageColor3 = Color3.new(0, 0, 0),
-        ImageTransparency = 0.5, ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(24, 24, 276, 276),
-        AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = 0,
-    })
-    local function SyncShadow()
-        local ap, as = Main.AbsolutePosition, Main.AbsoluteSize
-        Shadow.Position = UDim2.new(0, ap.X + as.X / 2, 0, ap.Y + as.Y / 2 + 8)
-        Shadow.Size = UDim2.new(0, as.X + 70, 0, as.Y + 70)
-        Shadow.Visible = Main.Visible and as.Y > 4
-    end
-    Window:_Connect(Main:GetPropertyChangedSignal("AbsolutePosition"), SyncShadow)
-    Window:_Connect(Main:GetPropertyChangedSignal("AbsoluteSize"), SyncShadow)
-    Window:_Connect(Main:GetPropertyChangedSignal("Visible"), SyncShadow)
-    SyncShadow()
-
-    VexUI:Create("Frame", {
-        Name = "AccentLine", Parent = Main, Position = UDim2.new(0, 24, 0, 0), Size = UDim2.new(1, -48, 0, 2),
-        ZIndex = 30, ThemeID = { BackgroundColor3 = "Accent" },
-    }, {
-        VexUI:Create("UIGradient", {
-            Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0.35),
-                NumberSequenceKeypoint.new(0.75, 0.35), NumberSequenceKeypoint.new(1, 1),
-            }),
-        }),
-    })
 
     local Surfaces = { { Main, 0 } }
     local function ApplySurfaces()
@@ -2890,7 +2211,7 @@ function UI:CreateWindow(Config)
     -- Search -----------------------------------------------------------
     local SearchPanel = VexUI:Create("Frame", {
         Parent = TopBar, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, TH + 6),
-        Size = UDim2.new(0, 260, 0, 0), ClipsDescendants = true, Visible = false, ZIndex = 60,
+        Size = UDim2.new(0, 250, 0, 0), ClipsDescendants = true, Visible = false, ZIndex = 60,
         ThemeID = { BackgroundColor3 = "SideBar" },
     }, { Corner(14), GStroke({ Alt = true }) })
     local SearchScroll = VexUI:Create("ScrollingFrame", {
@@ -2898,33 +2219,14 @@ function UI:CreateWindow(Config)
         ZIndex = 61, ThemeID = { ScrollBarImageColor3 = "IconColor" },
     }, { Utility:ListLayout("V", 4), Utility:Padding({ top = 6, bottom = 6, left = 6, right = 8 }) })
 
-    local SearchRows, SearchSel = {}, 0
-    local function Strip(x) return (tostring(x or ""):gsub("<[^>]->", "")) end
-    local function Esc(x) return (x:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
-
     local function ClearSearchResults()
         for _, v in ipairs(SearchScroll:GetChildren()) do
             if v:IsA("GuiObject") then v:Destroy() end
         end
-        SearchRows = {}
-        SearchSel = 0
     end
-    local function HidePanel()
-        Utility:TweenObject(SearchPanel, { Size = UDim2.new(0, 260, 0, 0) }, 0.15)
-        task.delay(0.16, function()
-            if not SearchBox:IsFocused() then SearchPanel.Visible = false end
-        end)
-    end
-    local function AddRecent(entry)
-        for i, e in ipairs(Window._Recent) do
-            if e == entry then table.remove(Window._Recent, i) break end
-        end
-        table.insert(Window._Recent, 1, entry)
-        while #Window._Recent > 5 do table.remove(Window._Recent) end
-    end
+    local function Strip(s) return (tostring(s or ""):gsub("<[^>]->", "")) end
 
     local function JumpTo(entry)
-        AddRecent(entry)
         entry.SelectFn()
         task.delay(0.15, function()
             local el, sc = entry.Frame, entry.Scroll
@@ -2942,131 +2244,72 @@ function UI:CreateWindow(Config)
         end)
     end
 
-    local function Highlight(title, q)
-        local plain = Strip(title)
-        if q == "" then return Esc(plain) end
-        local s1, e1 = string.find(string.lower(plain), q, 1, true)
-        if not s1 then return Esc(plain) end
-        local c = UI.Theme.Accent or Color3.fromRGB(104, 136, 255)
-        local hex = string.format("rgb(%d,%d,%d)", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
-        return Esc(plain:sub(1, s1 - 1)) .. '<font color="' .. hex .. '"><b>' .. Esc(plain:sub(s1, e1)) .. "</b></font>" .. Esc(plain:sub(e1 + 1))
-    end
-
-    local function SetSel(i)
-        if #SearchRows == 0 then SearchSel = 0 return end
-        if i < 1 then i = #SearchRows elseif i > #SearchRows then i = 1 end
-        SearchSel = i
-        for idx, r in ipairs(SearchRows) do
-            Utility:TweenObject(r.Fill, { BackgroundTransparency = (idx == i) and 0.72 or 1 }, 0.1)
-        end
-        local r = SearchRows[i]
-        local top = r.Row.AbsolutePosition.Y - SearchScroll.AbsolutePosition.Y
-        local bottom = top + r.Row.AbsoluteSize.Y
-        if top < 0 then
-            SearchScroll.CanvasPosition = Vector2.new(0, math.max(0, SearchScroll.CanvasPosition.Y + top - 6))
-        elseif bottom > SearchScroll.AbsoluteSize.Y then
-            SearchScroll.CanvasPosition = Vector2.new(0, SearchScroll.CanvasPosition.Y + (bottom - SearchScroll.AbsoluteSize.Y) + 6)
-        end
-    end
-
-    local function MakeRow(entry, idx, q)
-        local Row = VexUI:Create("TextButton", {
-            Parent = SearchScroll, Size = UDim2.new(1, 0, 0, 32), LayoutOrder = idx, ZIndex = 62,
-            BackgroundTransparency = 0.4, ClipsDescendants = true, ThemeID = { BackgroundColor3 = "ElementColor" },
-        }, { Corner(12) })
-        local Fill = VexUI:Create("Frame", {
-            Parent = Row, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = 62,
-            ThemeID = { BackgroundColor3 = "Accent" },
-        })
-        local Ic = VexUI:Create("ImageLabel", {
-            Parent = Row, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 9, 0.5, 0),
-            Size = UDim2.new(0, 16, 0, 16), ZIndex = 63, ThemeID = { ImageColor3 = "Search.Icon|IconColor" },
-        })
-        SetIcon(Ic, entry.Icon or "circle")
-        VexUI:Create("TextLabel", {
-            Parent = Row, Position = UDim2.new(0, 32, 0, 0), Size = UDim2.new(1, -104, 1, 0), RichText = true,
-            Text = Highlight(entry.Title, q), TextSize = 12, TextXAlignment = Left, ZIndex = 63,
-            TextTruncate = Enum.TextTruncate.AtEnd, ThemeID = { TextColor3 = "Search.Text|Text" },
-        })
-        VexUI:Create("TextLabel", {
-            Parent = Row, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 0),
-            Size = UDim2.new(0, 62, 1, 0), Text = tostring(entry.TabTitle or ""), TextSize = 10,
-            TextTransparency = 0.55, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 63,
-            TextTruncate = Enum.TextTruncate.AtEnd, ThemeID = { TextColor3 = "Search.Text|Text" },
-        })
-        table.insert(SearchRows, { entry = entry, Row = Row, Fill = Fill })
-        Row.MouseEnter:Connect(function() SetSel(idx) end)
-        Row.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                JumpTo(entry)
-                SearchBox.Text = ""
-                SearchBox:ReleaseFocus()
-            end
-        end)
-    end
-
     local function RenderSearch(query)
         ClearSearchResults()
         local q = string.lower(query)
-        local list, header = {}, false
         if q == "" then
-            for _, e in ipairs(Window._Recent) do
-                if e.Frame and e.Frame.Parent then table.insert(list, e) end
-            end
-            if #list == 0 or not SearchBox:IsFocused() then HidePanel() return end
-            header = true
-        else
-            for _, entry in ipairs(Window.SearchIndex) do
-                if entry.Title and entry.SelectFn and #list < 20 then
-                    local hay = string.lower(Strip(entry.Title) .. " " .. Strip(entry.Desc) .. " " .. tostring(entry.TabTitle or ""))
-                    if string.find(hay, q, 1, true) then table.insert(list, entry) end
+            Utility:TweenObject(SearchPanel, { Size = UDim2.new(0, 250, 0, 0) }, 0.15)
+            task.delay(0.16, function() if SearchBox.Text == "" then SearchPanel.Visible = false end end)
+            return
+        end
+        SearchPanel.Visible = true
+        local count = 0
+        for _, entry in ipairs(Window.SearchIndex) do
+            if entry.Title and entry.SelectFn then
+                local hay = string.lower(Strip(entry.Title) .. " " .. Strip(entry.Desc) .. " " .. tostring(entry.TabTitle or ""))
+                if string.find(hay, q, 1, true) and count < 20 then
+                    count += 1
+                    local Row = VexUI:Create("TextButton", {
+                        Parent = SearchScroll, Size = UDim2.new(1, 0, 0, 32), LayoutOrder = count, ZIndex = 62,
+                        BackgroundTransparency = 0.4, ThemeID = { BackgroundColor3 = "ElementColor" },
+                    }, { Corner(12) })
+                    local Ic = VexUI:Create("ImageLabel", {
+                        Parent = Row, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 9, 0.5, 0),
+                        Size = UDim2.new(0, 16, 0, 16), ZIndex = 63, ThemeID = { ImageColor3 = "Search.Icon|IconColor" },
+                    })
+                    SetIcon(Ic, entry.Icon or "circle")
+                    VexUI:Create("TextLabel", {
+                        Parent = Row, Position = UDim2.new(0, 32, 0, 0), Size = UDim2.new(1, -100, 1, 0),
+                        Text = Strip(entry.Title), TextSize = 12, TextXAlignment = Left, ZIndex = 63,
+                        TextTruncate = Enum.TextTruncate.AtEnd, ThemeID = { TextColor3 = "Search.Text|Text" },
+                    })
+                    VexUI:Create("TextLabel", {
+                        Parent = Row, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 0),
+                        Size = UDim2.new(0, 62, 1, 0), Text = tostring(entry.TabTitle or ""), TextSize = 10,
+                        TextTransparency = 0.55, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 63,
+                        TextTruncate = Enum.TextTruncate.AtEnd, ThemeID = { TextColor3 = "Search.Text|Text" },
+                    })
+                    Row.InputBegan:Connect(function(input)
+                        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                            JumpTo(entry)
+                            SearchBox.Text = ""
+                            SearchBox:ReleaseFocus()
+                        end
+                    end)
                 end
             end
         end
-        SearchPanel.Visible = true
-        if header then
-            VexUI:Create("TextLabel", {
-                Parent = SearchScroll, Size = UDim2.new(1, 0, 0, 16), Text = "RECENT", TextSize = 9,
-                TextTransparency = 0.55, TextXAlignment = Left, LayoutOrder = -1, ZIndex = 62,
-                ThemeID = { TextColor3 = "Text" },
-            }, { Utility:Padding({ left = 4 }) })
-        end
-        for idx, entry in ipairs(list) do MakeRow(entry, idx, q) end
-        local rows = #list
-        if rows == 0 then
+        if count == 0 then
             VexUI:Create("TextLabel", {
                 Parent = SearchScroll, Size = UDim2.new(1, 0, 0, 28), Text = "No results", TextSize = 11,
                 TextTransparency = 0.5, ZIndex = 62, ThemeID = { TextColor3 = "Text" },
             })
-            rows = 1
-        else
-            SetSel(1)
+            count = 1
         end
-        Utility:TweenObject(SearchPanel, { Size = UDim2.new(0, 260, 0, math.min(rows * 36 + (header and 22 or 0) + 12, 200)) }, 0.2)
+        Utility:TweenObject(SearchPanel, { Size = UDim2.new(0, 250, 0, math.min(count * 36 + 12, 190)) }, 0.2)
     end
 
-    SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
-        if SearchBox:IsFocused() or SearchBox.Text ~= "" then RenderSearch(SearchBox.Text) end
-    end)
-    SearchBox.Focused:Connect(function()
-        VexUI:SetThemeKey(PillStroke, "Color", "Accent")
-        RenderSearch(SearchBox.Text)
-    end)
-    SearchBox.FocusLost:Connect(function(enter)
+    SearchBox:GetPropertyChangedSignal("Text"):Connect(function() RenderSearch(SearchBox.Text) end)
+    SearchBox.Focused:Connect(function() VexUI:SetThemeKey(PillStroke, "Color", "Accent") end)
+    SearchBox.FocusLost:Connect(function()
         VexUI:SetThemeKey(PillStroke, "Color", "Outline")
-        if enter and SearchRows[SearchSel] then JumpTo(SearchRows[SearchSel].entry) end
         task.wait(0.25)
         if not SearchBox:IsFocused() then
             SearchBox.Text = ""
             ClearSearchResults()
-            HidePanel()
+            Utility:TweenObject(SearchPanel, { Size = UDim2.new(0, 250, 0, 0) }, 0.15)
+            task.delay(0.16, function() SearchPanel.Visible = false end)
         end
-    end)
-    Window:_Connect(UserInputService.InputBegan, function(input)
-        if not SearchBox:IsFocused() then return end
-        if input.KeyCode == Enum.KeyCode.Down then SetSel(SearchSel + 1)
-        elseif input.KeyCode == Enum.KeyCode.Up then SetSel(SearchSel - 1)
-        elseif input.KeyCode == Enum.KeyCode.Escape then SearchBox:ReleaseFocus() end
     end)
 
     -- Topbar buttons ---------------------------------------------------
@@ -3133,7 +2376,6 @@ function UI:CreateWindow(Config)
             end
             if fire then Safe(T.Callback, on) end
         end
-        table.insert(Window._TopToggles, T)
         state(true)
         Hit.Activated:Connect(function()
             T.Default = not T.Default
@@ -3174,50 +2416,6 @@ function UI:CreateWindow(Config)
     })
     local MinzCorner = MinzUI:FindFirstChildOfClass("UICorner")
     MinzUI.Visible = false
-
-    -- Floating draggable open button (touch devices) --------------------
-    local UseFloat = Config.FloatingButton
-    if UseFloat == nil then UseFloat = IsTouch end
-    local FloatBtn = VexUI:Create("TextButton", {
-        Parent = UIScreen, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.92, 0, 0.3, 0),
-        Size = UDim2.new(0, 46, 0, 46), BackgroundTransparency = 0.1, Visible = false, ZIndex = 110,
-        ThemeID = { BackgroundColor3 = "Background" },
-    }, { Corner(23), GStroke({ Thickness = 1 }) })
-    local FloatIcon = VexUI:Create("ImageLabel", {
-        Parent = FloatBtn, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0),
-        Size = UDim2.new(0, 24, 0, 24), ThemeID = { ImageColor3 = "Accent" },
-    })
-    SetIcon(FloatIcon, Window.Icon or "layout-grid")
-    do
-        local fDragging, fInput, fStart, fAbs, fMoved = false, nil, nil, nil, false
-        FloatBtn.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                fDragging = true
-                fInput = input
-                fStart = input.Position
-                local ap, as = FloatBtn.AbsolutePosition, FloatBtn.AbsoluteSize
-                fAbs = Vector2.new(ap.X + as.X / 2, ap.Y + as.Y / 2)
-                fMoved = false
-                input.Changed:Connect(function()
-                    if input.UserInputState == Enum.UserInputState.End then
-                        fDragging = false
-                        if not fMoved then Window:Open() end
-                    end
-                end)
-            end
-        end)
-        Window:_Connect(UserInputService.InputChanged, function(input)
-            if fDragging and (input == fInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
-                local dx, dy = input.Position.X - fStart.X, input.Position.Y - fStart.Y
-                if math.sqrt(dx * dx + dy * dy) > 8 then fMoved = true end
-                if fMoved then
-                    local cam = workspace.CurrentCamera
-                    local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
-                    FloatBtn.Position = UDim2.new(0, math.clamp(fAbs.X + dx, 23, vp.X - 23), 0, math.clamp(fAbs.Y + dy, 23, vp.Y - 23))
-                end
-            end
-        end)
-    end
 
     function Window:EditOpenButton(Cfg)
         Cfg = Cfg or {}
@@ -3319,25 +2517,6 @@ function UI:CreateWindow(Config)
         }, { Corner(2) })
         local TabTRG = VexUI:Create("TextButton", { Parent = TabBack, Size = UDim2.new(1, 0, 1, 0), ZIndex = 6 })
 
-        local BadgePill
-        function Tab:SetBadge(text)
-            if text == nil or text == "" then
-                if BadgePill then BadgePill:Destroy() BadgePill = nil end
-                TabTitle.UIPadding.PaddingRight = UDim.new(0, 6)
-                return
-            end
-            if not BadgePill then
-                BadgePill = VexUI:Create("TextLabel", {
-                    Parent = TabBack, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0),
-                    Size = UDim2.new(0, 0, 0, 16), AutomaticSize = AutoX, TextSize = 9, ZIndex = 5,
-                    BackgroundTransparency = 0.78, ThemeID = { BackgroundColor3 = "Accent", TextColor3 = "Accent" },
-                }, { Corner(8), Utility:Padding({ left = 6, right = 6 }) })
-            end
-            BadgePill.Text = tostring(text):upper()
-            TabTitle.UIPadding.PaddingRight = UDim.new(0, 54)
-        end
-        if Cfg.Badge then Tab:SetBadge(Cfg.Badge) end
-
         local Page = VexUI:Create("Frame", {
             Parent = PagesHolder, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 0.35, Visible = false,
             ThemeID = { BackgroundColor3 = "SideBar" },
@@ -3351,13 +2530,6 @@ function UI:CreateWindow(Config)
             Utility:ListLayout("V", 5),
             Utility:Padding({ top = 5, bottom = 8, left = 6, right = 10 }),
         })
-
-        if Cfg.Header ~= false then
-            CreateText(RightScroll, Tab.Title, { TextSize = 17, PaddingLeft = 6, LayoutOrder = -1000 })
-            if Cfg.Description then
-                CreateText(RightScroll, Cfg.Description, { TextSize = 11, PaddingLeft = 6, LayoutOrder = -999, TextTransparency = 0.5 })
-            end
-        end
 
         local active = false
         Tab._SetActive = function(state)
@@ -3487,49 +2659,39 @@ function UI:CreateWindow(Config)
         Cfg = Cfg or {}
         local Dialog = {
             Title = Cfg.Title or "Dialog", Desc = Cfg.Desc, Buttons = Cfg.Buttons or {}, Image = Cfg.Image,
-            ImageSizeY = Cfg.ImageSizeY or 60, Icon = Cfg.Icon, Count = 0,
+            ImageSizeY = Cfg.ImageSizeY or 60, Count = 0,
         }
         local Overlay = VexUI:Create("Frame", {
             Parent = Main, Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.new(0, 0, 0),
             BackgroundTransparency = 1, Active = true, ZIndex = 100,
         }, { Corner(18) })
-        Utility:TweenObject(Overlay, { BackgroundTransparency = 0.4 }, 0.2)
+        Utility:TweenObject(Overlay, { BackgroundTransparency = 0.45 }, 0.2)
 
         local Scale = VexUI:Create("UIScale", { Scale = 0.9 })
         local Card = VexUI:Create("Frame", {
             Parent = Overlay, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0),
-            Size = UDim2.new(0, math.min(270, Window.Size.X.Offset - 30), 0, 0), AutomaticSize = AutoY,
+            Size = UDim2.new(0, math.min(250, Window.Size.X.Offset - 40), 0, 0), AutomaticSize = AutoY,
             Active = true, ZIndex = 101, ThemeID = { BackgroundColor3 = "Dialog.Background|SideBar" },
         }, {
-            Corner(16), GStroke({ Alt = true }), Scale, Utility:ListLayout("V", 8), Utility:Padding(14),
+            Corner(16), GStroke({ Alt = true }), Scale, Utility:ListLayout("V", 8), Utility:Padding(12),
         })
         Utility:TweenObject(Scale, { Scale = 1 }, 0.25, Enum.EasingStyle.Back, DirOut)
 
-        if Dialog.Icon then
-            local I = VexUI:Create("ImageLabel", {
-                Parent = Card, LayoutOrder = -1, Size = UDim2.new(0, 30, 0, 30), ZIndex = 102,
-                ImageColor3 = Cfg.IconColor, ThemeID = (not Cfg.IconColor) and { ImageColor3 = "Accent" } or nil,
-            })
-            SetIcon(I, Dialog.Icon)
-        end
         if Dialog.Image then
             VexUI:Create("ImageLabel", {
                 Parent = Card, Size = UDim2.new(1, 0, 0, Dialog.ImageSizeY), Image = Dialog.Image,
                 ScaleType = Enum.ScaleType.Crop, LayoutOrder = 0, ZIndex = 102,
             }, { Corner(12) })
         end
-        CreateText(Card, Dialog.Title, { TextSize = 15, LayoutOrder = 1, ZIndex = 102, ThemeKey = "Dialog.Text|Text" })
+        CreateText(Card, Dialog.Title, { TextSize = 14, LayoutOrder = 1, ZIndex = 102, ThemeKey = "Dialog.Text|Text" })
         if Dialog.Desc then
             CreateText(Card, Dialog.Desc, {
-                TextSize = 12, LayoutOrder = 2, TextTransparency = 0.35, ZIndex = 102, ThemeKey = "Dialog.Text|Text",
+                TextSize = 12, LayoutOrder = 2, TextTransparency = 0.4, ZIndex = 102, ThemeKey = "Dialog.Text|Text",
                 FontFace = TextFontRegular,
             })
         end
 
-        local closed = false
         local function Close()
-            if closed then return end
-            closed = true
             Utility:TweenObject(Overlay, { BackgroundTransparency = 1 }, 0.2)
             Utility:TweenObject(Scale, { Scale = 0.9 }, 0.2)
             task.delay(0.22, function() Overlay:Destroy() end)
@@ -3539,29 +2701,23 @@ function UI:CreateWindow(Config)
         local ButtonsFrame = VexUI:Create("Frame", {
             Parent = Card, LayoutOrder = 3, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = AutoY,
             BackgroundTransparency = 1, ZIndex = 102,
-        }, { Utility:ListLayout("V", 6), Utility:Padding({ top = 4 }) })
+        }, { Utility:ListLayout("V", 6) })
         for i = 1, #Dialog.Buttons, 2 do
             local Row = VexUI:Create("Frame", {
-                Parent = ButtonsFrame, LayoutOrder = i, Size = UDim2.new(1, 0, 0, IsTouch and 38 or 34),
+                Parent = ButtonsFrame, LayoutOrder = i, Size = UDim2.new(1, 0, 0, IsTouch and 36 or 32),
                 BackgroundTransparency = 1, ZIndex = 102,
             }, { Utility:ListLayout("H", 6) })
             local pair = { Dialog.Buttons[i], Dialog.Buttons[i + 1] }
             local n = pair[2] and 2 or 1
             for col = 1, n do
                 local BC = pair[col]
-                Dialog.Count = Dialog.Count + 1
-                local theme = {}
-                if not BC.Danger then
-                    theme.BackgroundColor3 = BC.Primary and "Accent" or "Dialog.Button|ElementColor"
-                    theme.TextColor3 = "Text"
-                end
+                Dialog.Count += 1
                 local B = VexUI:Create("TextButton", {
                     Parent = Row, LayoutOrder = col, Size = (n == 1) and UDim2.new(1, 0, 1, 0) or UDim2.new(0.5, -3, 1, 0),
-                    Text = BC.Text or "Button", TextSize = 13, ZIndex = 103,
-                    BackgroundTransparency = (BC.Primary or BC.Danger) and 0.05 or 0.3,
-                    BackgroundColor3 = BC.Danger and Color3.fromRGB(226, 72, 84) or nil,
-                    TextColor3 = BC.Danger and Color3.new(1, 1, 1) or nil,
-                    ThemeID = theme,
+                    Text = BC.Text or "Button", TextSize = 13, BackgroundTransparency = BC.Primary and 0.1 or 0.3, ZIndex = 103,
+                    ThemeID = {
+                        BackgroundColor3 = BC.Primary and "Accent" or "Dialog.Button|ElementColor", TextColor3 = "Text",
+                    },
                 }, { Corner(11) })
                 B.Activated:Connect(function()
                     Safe(BC.Callback)
@@ -3674,348 +2830,56 @@ function UI:CreateWindow(Config)
 
     -- Open / Close ---------------------------------------------------
     function Window:Open()
-        if Window.IslandOpen or Window._Unloaded then return end
+        if Window.IslandOpen then return end
         Window.IslandOpen = true
         UI.IslandOpen = true
         Window.Default = "Default"
         Main.Visible = true
         Main.Size = UDim2.new(0, Window.Size.X.Offset, 0, 0)
         Utility:TweenObject(Main, { Size = Window.Size }, 0.3, Enum.EasingStyle.Back, DirOut)
-        Utility:TweenObject(Main, { BackgroundTransparency = Window.TransparencyNum }, 0.25)
+        local t = Window.TransparencyNum
+        Utility:TweenObject(Main, { BackgroundTransparency = t }, 0.25)
         ResizeHandle.Visible = Window.Resizable
-        FloatBtn.Visible = false
         ShowIsland(false)
         task.delay(0.3, function() MinzUI.Visible = false end)
     end
     function Window:Close()
-        if not Window.IslandOpen or Window._Unloaded then return end
+        if not Window.IslandOpen then return end
         Window.IslandOpen = false
         UI.IslandOpen = false
         Window.Default = "Minimize"
+        MinzUI.Visible = true
         ResizeHandle.Visible = false
         Utility:TweenObject(Main, { Size = UDim2.new(0, Window.Size.X.Offset, 0, 0), BackgroundTransparency = 1 }, 0.25, QuadIn, DirIn)
         task.delay(0.26, function() if not Window.IslandOpen then Main.Visible = false end end)
-        if UseFloat then
-            FloatBtn.Visible = true
-        else
-            MinzUI.Visible = true
-            ShowIsland(true)
-        end
+        ShowIsland(true)
     end
     function Window:Toggle()
         if Window.IslandOpen then Window:Close() else Window:Open() end
     end
+
     MinBtn.Activated:Connect(function() Window:Close() end)
     MinzUI.Activated:Connect(function() Window:Open() end)
 
-    -- FPS / Ping widget --------------------------------------------------
-    local StatsFrame, StatsLabel
-    function Window:SetStats(state)
-        state = state and true or false
-        if state and not StatsFrame then
-            StatsFrame = VexUI:Create("Frame", {
-                Parent = UIScreen, Position = UDim2.new(0, 12, 0, GuiInsetY + 8), Size = UDim2.new(0, 0, 0, 24),
-                AutomaticSize = AutoX, ZIndex = 90, BackgroundTransparency = 0.15,
-                ThemeID = { BackgroundColor3 = "Background" },
-            }, { Corner(12), GStroke({ Alt = true }), Utility:Padding({ left = 10, right = 10 }) })
-            StatsLabel = VexUI:Create("TextLabel", {
-                Parent = StatsFrame, Size = UDim2.new(0, 0, 1, 0), AutomaticSize = AutoX,
-                Text = "FPS --  |  Ping --", TextSize = 11, ZIndex = 91, ThemeID = { TextColor3 = "Text" },
-            })
-            table.insert(Window._Connections, EnableDragging(StatsFrame, StatsFrame))
-            local acc, frames = 0, 0
-            Window:_Connect(RunService.Heartbeat, function(dt)
-                acc = acc + dt
-                frames = frames + 1
-                if acc >= 0.5 then
-                    if StatsFrame.Visible then
-                        local fps = math.floor(frames / acc + 0.5)
-                        local ping = "--"
-                        pcall(function()
-                            ping = tostring(math.floor(game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue())) .. "ms"
-                        end)
-                        StatsLabel.Text = "FPS " .. fps .. "  |  Ping " .. ping
-                    end
-                    acc, frames = 0, 0
-                end
-            end)
-        end
-        if StatsFrame then StatsFrame.Visible = state end
-    end
-
-    -- Unload system -------------------------------------------------------
     function Window:OnDestroy(cb) Window._OnDestroy = cb or function() end end
-    function Window:AddCleanup(x)
-        table.insert(Window._Cleanups, x)
-        return x
-    end
-    local function RunCleanup(c)
-        pcall(function()
-            local t = typeof(c)
-            if t == "function" then
-                c()
-            elseif t == "RBXScriptConnection" then
-                c:Disconnect()
-            elseif t == "Instance" then
-                c:Destroy()
-            elseif type(c) == "table" then
-                if type(c.Destroy) == "function" then c:Destroy()
-                elseif type(c.Disconnect) == "function" then c:Disconnect() end
-            end
-        end)
-    end
-
-    function Window:Unload(instant)
-        if Window._Unloaded then return end
-        Window._Unloaded = true
-        -- 1) every toggle OFF (callbacks run, so features/loops stop)
-        for _, el in ipairs(Window.AllElements) do
-            pcall(function()
-                if el.GetValue and el:GetValue() == true then el:SetValue(false) end
-            end)
-        end
-        for _, t in ipairs(Window._TopToggles) do
-            pcall(function() if t:GetValue() then t:SetValue(false) end end)
-        end
-        -- 2) user cleanups + OnDestroy
-        for _, c in ipairs(Window._Cleanups) do RunCleanup(c) end
-        pcall(Window._OnDestroy)
-        -- 3) library connections
+    function Window:Destroy()
+        Safe(Window._OnDestroy)
         for _, c in ipairs(Window._Connections) do pcall(function() c:Disconnect() end) end
         Window._Connections = {}
         Window.IslandOpen = false
-        for i, w in ipairs(UI.Windows) do
-            if w == Window then table.remove(UI.Windows, i) break end
-        end
-        local last = #UI.Windows == 0
-        local function finish()
-            pcall(function() Main:Destroy() end)
-            pcall(function() Shadow:Destroy() end)
-            pcall(function() MinzUI:Destroy() end)
-            pcall(function() FloatBtn:Destroy() end)
-            pcall(function() if StatsFrame then StatsFrame:Destroy() end end)
-            if last then
-                pcall(function() UIScreen:Destroy() end)
-                pcall(function()
-                    local g = getgenv()
-                    if g.MAKOS == UI then g.MAKOS = nil end
-                    if g.VexUI == UI then g.VexUI = nil end
-                end)
-                UI.Unloaded = true
-            end
-        end
-        if instant then finish() return end
         ResizeHandle.Visible = false
-        FloatBtn.Visible = false
         Utility:TweenObject(Main, { Size = UDim2.new(0, Window.Size.X.Offset, 0, 0), BackgroundTransparency = 1 }, 0.25, QuadIn, DirIn)
-        if last then
-            UI:Notification({ Title = Window.Name .. " unloaded", Desc = "All features were turned off. Re-execute the script to use it again.", Type = "Success", Duration = 2.2 })
-            task.delay(2.8, finish)
-        else
-            task.delay(0.3, finish)
-        end
-    end
-    function Window:Destroy() Window:Unload() end
-
-    function Window:ConfirmUnload()
-        if Window._ConfirmOpen or Window._Unloaded then return end
-        Window._ConfirmOpen = true
-        if not Window.IslandOpen then Window:Open() end
-        Window:Dialog({
-            Title = "Unload " .. Window.Name .. "?",
-            Icon = "triangle-alert", IconColor = Color3.fromRGB(255, 190, 60),
-            Desc = "This will turn off every feature and system in this hub and completely remove the UI.\nTo use it again, you must re-execute the script.",
-            Buttons = {
-                { Text = "No, Stay", Callback = function() Window._ConfirmOpen = false end },
-                { Text = "Yes, Unload", Danger = true, Callback = function() Window._ConfirmOpen = false Window:Unload() end },
-            },
-        })
-    end
-    CloseBtn.Activated:Connect(function()
-        if Window.ConfirmOnClose then Window:ConfirmUnload() else Window:Unload() end
-    end)
-
-    -- Config system (Flag = "name" on elements) ----------------------------
-    local function CfgFolder() return "MAKOS/" .. tostring(Window.Folder or "Default") .. "/configs" end
-    local function EnsureFolders()
-        if not (makefolder and isfolder) then return false end
-        pcall(function()
-            for _, p in ipairs({ "MAKOS", "MAKOS/" .. tostring(Window.Folder or "Default"), CfgFolder() }) do
-                if not isfolder(p) then makefolder(p) end
+        for i, w in ipairs(UI.Windows) do if w == Window then table.remove(UI.Windows, i) break end end
+        task.delay(0.27, function()
+            if #UI.Windows == 0 then
+                UIScreen:Destroy()
+            else
+                Main:Destroy()
+                MinzUI:Destroy()
             end
         end)
-        return true
     end
-    local function CfgPath(name)
-        local n = tostring(name or "default"):gsub("[^%w_%-]", "_")
-        return CfgFolder() .. "/" .. n .. ".json"
-    end
-    function Window:SaveConfig(name)
-        if not (writefile and EnsureFolders()) then return false, "File functions are not supported by this executor." end
-        local data = { Theme = Window.Theme, Flags = {} }
-        if UI.AccentOverride then
-            local c = UI.AccentOverride
-            data.Accent = { c.R, c.G, c.B }
-        end
-        for flag, el in pairs(Window.Flags) do
-            local ok, v = pcall(function() return el:GetValue() end)
-            if ok and v ~= nil then data.Flags[flag] = EncodeValue(v) end
-        end
-        local ok, err = pcall(function() writefile(CfgPath(name), HttpService:JSONEncode(data)) end)
-        if not ok then return false, tostring(err) end
-        return true
-    end
-    function Window:LoadConfig(name)
-        if not (readfile and isfile) then return false, "File functions are not supported by this executor." end
-        local path = CfgPath(name)
-        local okf, exists = pcall(isfile, path)
-        if not okf or not exists then return false, "Config not found: " .. tostring(name) end
-        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(path)) end)
-        if not ok or type(data) ~= "table" then return false, "Config file is corrupted." end
-        if data.Theme then Window:SetTheme(data.Theme) end
-        if data.Accent then UI:SetAccent(Color3.new(data.Accent[1], data.Accent[2], data.Accent[3])) end
-        for flag, v in pairs(data.Flags or {}) do
-            local el = Window.Flags[flag]
-            if el then
-                pcall(function()
-                    local val = DecodeValue(v)
-                    if rawget(el, "Option") ~= nil then el:SetValue(val, true) else el:SetValue(val) end
-                end)
-            end
-        end
-        return true
-    end
-    function Window:ListConfigs()
-        local list = {}
-        if not (listfiles and isfolder) then return list end
-        pcall(function()
-            if not isfolder(CfgFolder()) then return end
-            for _, f in ipairs(listfiles(CfgFolder())) do
-                local n = tostring(f):match("([^/\\]+)%.json$")
-                if n then table.insert(list, n) end
-            end
-        end)
-        table.sort(list)
-        return list
-    end
-    function Window:DeleteConfig(name)
-        pcall(function() delfile(CfgPath(name)) end)
-    end
-
-    -- Built-in Settings tab -----------------------------------------------
-    function Window:CreateSettingsTab(Cfg)
-        Cfg = Cfg or {}
-        local Tab = Window:Tab({
-            Title = Cfg.Title or "Settings", Icon = Cfg.Icon or "settings", Border = true,
-            Description = "Appearance, interface, configs and unload.",
-        })
-        local ready = false
-
-        local A = Tab:Section({ Title = "Appearance", Icon = "palette" })
-        A:Dropdown({
-            Title = "Theme", Desc = "Choose a colour theme", Option = UI:GetThemes(), Value = Window.Theme,
-            Callback = function(v) if ready then Window:SetTheme(v) end end,
-        })
-        local AccentPicker = A:ColorPicker({
-            Title = "Accent Color", Desc = "Live accent colour for the whole UI", Default = UI.Theme.Accent or Color3.fromRGB(104, 136, 255),
-            Callback = function(c) if ready then UI:SetAccent(c) end end,
-        })
-        A:Button({
-            Title = "Reset Accent", Desc = "Back to the theme's default accent", Icon = "rotate-ccw",
-            Callback = function()
-                UI:SetAccent(nil)
-                pcall(function() AccentPicker:SetValue(UI.Theme.Accent, true) end)
-            end,
-        })
-        A:Slider({
-            Title = "Window Transparency", Value = { Min = 0, Max = 60, Default = math.floor(Window.TransparencyNum * 100) },
-            Callback = function(v) if ready then Window:SetTransparency(v / 100) end end,
-        })
-        A:Toggle({
-            Title = "Auto Scale", Desc = "Fit the window to your screen", Default = Window.AutoScale,
-            Callback = function(v) if ready then Window:SetAutoScale(v) end end,
-        })
-        A:Slider({
-            Title = "UI Scale", Desc = "Manual scale (pauses Auto Scale)", Value = { Min = 50, Max = 120, Default = 100 },
-            Callback = function(v) if ready then Window:SetUIScale(v / 100) end end,
-        })
-
-        local I = Tab:Section({ Title = "Interface", Icon = "layout-panel-left" })
-        I:Keybind({
-            Title = "Toggle Key", Desc = "Show / hide the window", Value = Window.ToggleKey.Name,
-            Callback = function(k) if ready then Window:SetToggleKey(k) end end,
-        })
-        I:Dropdown({
-            Title = "Notification Position", Option = UI:GetNotificationPositions(), Value = "TopCenter",
-            Callback = function(v)
-                if ready then
-                    UI:SetNotificationPosition(v)
-                    UI:Notification({ Title = "Notifications moved", Desc = v, Type = "Info", Duration = 2 })
-                end
-            end,
-        })
-        I:Toggle({ Title = "Show FPS / Ping", Callback = function(v) if ready then Window:SetStats(v) end end })
-        I:Toggle({ Title = "Resizable Window", Default = Window.Resizable, Callback = function(v) if ready then Window:SetResizable(v) end end })
-        I:Button({
-            Title = "Test Notification", Icon = "bell",
-            Callback = function()
-                UI:Notification({ Title = "Hello from " .. Window.Name, Desc = "Tap or swipe to dismiss.", Type = "Success", Actions = { { Text = "Nice", Primary = true } } })
-            end,
-        })
-        I:Button({
-            Title = "Notification History", Icon = "history",
-            Callback = function()
-                local lines = {}
-                for i, h in ipairs(UI:GetNotificationHistory()) do
-                    if i > 8 then break end
-                    table.insert(lines, "[" .. tostring(h.Type) .. "] " .. tostring(h.Title) .. (h.Desc and (" - " .. tostring(h.Desc)) or ""))
-                end
-                Window:Dialog({
-                    Title = "Notification History", Icon = "history",
-                    Desc = #lines > 0 and table.concat(lines, "\n") or "No notifications yet.",
-                    Buttons = { { Text = "Close", Primary = true } },
-                })
-            end,
-        })
-
-        local C = Tab:Section({ Title = "Configs", Icon = "save" })
-        local cfgName = "default"
-        C:Input({ Title = "Config Name", Value = "default", Callback = function(v) if v ~= "" then cfgName = v end end })
-        local cfgList
-        cfgList = C:Dropdown({
-            Title = "Saved Configs", Option = Window:ListConfigs(), Value = "",
-            Callback = function(v) if ready and v ~= "" then cfgName = v end end,
-        })
-        local function refresh() pcall(function() cfgList:Refresh(Window:ListConfigs()) end) end
-        C:Button({
-            Title = "Save Config", Icon = "save",
-            Callback = function()
-                local ok, err = Window:SaveConfig(cfgName)
-                UI:Notification({ Title = ok and "Config saved" or "Save failed", Desc = ok and cfgName or tostring(err), Type = ok and "Success" or "Error" })
-                refresh()
-            end,
-        })
-        C:Button({
-            Title = "Load Config", Icon = "folder-open",
-            Callback = function()
-                local ok, err = Window:LoadConfig(cfgName)
-                UI:Notification({ Title = ok and "Config loaded" or "Load failed", Desc = ok and cfgName or tostring(err), Type = ok and "Success" or "Error" })
-            end,
-        })
-        C:Button({ Title = "Refresh List", Icon = "refresh-cw", Callback = refresh })
-
-        local D = Tab:Section({ Title = "Danger Zone", Icon = "triangle-alert" })
-        D:Button({
-            Title = "Unload " .. Window.Name, Desc = "Turn everything off and remove the UI", Icon = "power", Color = "Red",
-            Callback = function() Window:ConfirmUnload() end,
-        })
-        UI:OnThemeChanged(function()
-            if Window._Unloaded then return end
-            pcall(function() AccentPicker:SetValue(UI.Theme.Accent, true) end)
-        end)
-        ready = true
-        return Tab
-    end
+    CloseBtn.Activated:Connect(function() Window:Destroy() end)
 
     -- Toggle key ----------------------------------------------------
     Window:_Connect(UserInputService.InputBegan, function(input, gp)
@@ -4058,103 +2922,11 @@ function UI:CreateWindow(Config)
     ApplySurfaces()
     ShowIsland(false)
     Island.Visible = false
-    if Config.Stats then Window:SetStats(true) end
-
-    -- Intro splash -------------------------------------------------------
-    if Config.Splash ~= false then
-        task.spawn(function()
-            pcall(function()
-                local Overlay = VexUI:Create("Frame", {
-                    Name = "Splash", Parent = Main, Size = UDim2.new(1, 0, 1, 0), ZIndex = 500, Active = true,
-                    ThemeID = { BackgroundColor3 = "Background" },
-                }, { Corner(18) })
-                if Window.Icon then
-                    local L = VexUI:Create("ImageLabel", {
-                        Parent = Overlay, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -38),
-                        Size = UDim2.new(0, 46, 0, 46), ThemeID = { ImageColor3 = "Accent" },
-                    })
-                    SetIcon(L, Window.Icon)
-                end
-                VexUI:Create("TextLabel", {
-                    Parent = Overlay, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 8),
-                    Size = UDim2.new(0.8, 0, 0, 26), Text = Window.Name, TextSize = 20, ThemeID = { TextColor3 = "Text" },
-                })
-                VexUI:Create("TextLabel", {
-                    Parent = Overlay, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 32),
-                    Size = UDim2.new(0.8, 0, 0, 16), Text = "Loading...", TextSize = 11, TextTransparency = 0.5,
-                    ThemeID = { TextColor3 = "Text" },
-                })
-                local Track = VexUI:Create("Frame", {
-                    Parent = Overlay, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 56),
-                    Size = UDim2.new(0, 150, 0, 4), ThemeID = { BackgroundColor3 = "ElementColor" },
-                }, { Corner(2) })
-                local Fill = VexUI:Create("Frame", {
-                    Parent = Track, Size = UDim2.new(0, 0, 1, 0), ThemeID = { BackgroundColor3 = "Accent" },
-                }, { Corner(2) })
-                Utility:TweenObject(Fill, { Size = UDim2.new(1, 0, 1, 0) }, 0.8, QuadInOut)
-                task.delay(0.95, function()
-                    pcall(function()
-                        Utility:TweenObject(Overlay, { BackgroundTransparency = 1 }, 0.35)
-                        for _, d in ipairs(Overlay:GetDescendants()) do
-                            if d:IsA("TextLabel") then Utility:TweenObject(d, { TextTransparency = 1 }, 0.3)
-                            elseif d:IsA("ImageLabel") then Utility:TweenObject(d, { ImageTransparency = 1 }, 0.3)
-                            elseif d:IsA("Frame") then Utility:TweenObject(d, { BackgroundTransparency = 1 }, 0.3) end
-                        end
-                        task.delay(0.4, function() Overlay:Destroy() end)
-                    end)
-                end)
-            end)
-        end)
-    end
-
-    -- Auto Settings tab (unless you made your own or disabled it) --------
-    if Config.SettingsTab ~= false then
-        task.delay(1, function()
-            if Window._Unloaded then return end
-            for _, t in ipairs(Window.TabList) do
-                if tostring(t.Title):lower():find("setting") then return end
-            end
-            pcall(function() Window:CreateSettingsTab() end)
-        end)
-    end
 
     return Compat(Window)
 end
 
-function UI:Unload(instant)
-    for i = #UI.Windows, 1, -1 do
-        local w = UI.Windows[i]
-        if w and w.Unload then pcall(function() w:Unload(instant) end) end
-    end
-    if instant and #UI.Windows == 0 then
-        pcall(function() UIScreen:Destroy() end)
-        pcall(function()
-            local g = getgenv()
-            if g.MAKOS == UI then g.MAKOS = nil end
-            if g.VexUI == UI then g.VexUI = nil end
-        end)
-    end
-end
-
--- Pre-load the core icons so the first open is instant
-task.spawn(function()
-    local list = { "x", "minus", "search", "chevron-down", "check", "lock-keyhole", "mouse-pointer-click",
-        "toggle-left", "settings-2", "list", "keyboard", "text-cursor-input", "palette", "bell", "circle-check",
-        "circle-x", "triangle-alert", "info", "layout-grid", "settings", "power", "save" }
-    local assets = {}
-    for _, n in ipairs(list) do
-        local r = ResolveIcon(n)
-        if type(r) == "string" then table.insert(assets, r)
-        elseif type(r) == "table" and r.Image then table.insert(assets, r.Image) end
-    end
-    pcall(function() ContentProvider:PreloadAsync(assets) end)
-end)
-
 Compat(UI)
-pcall(function()
-    local g = getgenv()
-    g.MAKOS = UI
-    g.VexUI = UI -- backwards-compatible alias
-end)
+pcall(function() getgenv().VexUI = UI end)
 
 return UI
