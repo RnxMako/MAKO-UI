@@ -1,5 +1,5 @@
 --[[
-    MAKOS UI Library  v3.1
+    MAKOS UI Library  v3.2
     (formerly VexUI - the old `VexUI` global name still works as an alias)
 
     - Confirm-before-unload on the X button (turns every feature OFF, removes the whole hub)
@@ -132,79 +132,81 @@ end
 -- Icons
 ----------------------------------------------------------------------
 local IconsV2
+local RefreshIcons -- assigned once the GUI exists (re-applies icons if the pack arrives late)
 do
-    local url = "https://raw.githubusercontent.com/Footagesus/Icons/main/Main-v2.lua"
-    local done = false
+    local URLS = {
+        "https://raw.githubusercontent.com/Footagesus/Icons/main/Main-v2.lua",
+        "https://cdn.jsdelivr.net/gh/Footagesus/Icons@main/Main-v2.lua",
+    }
+    local CACHE_FILE = "MAKOS/cache/icons_v2.lua"
+
+    local function httpGet(u)
+        local ok1, r1 = pcall(function() return game:HttpGet(u) end)
+        if ok1 and type(r1) == "string" and #r1 > 20 then return r1 end
+        local ok2, r2 = pcall(function() return game:HttpGetAsync(u) end)
+        if ok2 and type(r2) == "string" and #r2 > 20 then return r2 end
+        local req = (syn and syn.request) or request or http_request or (http and http.request)
+        if req then
+            local ok3, r3 = pcall(req, { Url = u, Method = "GET" })
+            if ok3 and type(r3) == "table" and type(r3.Body) == "string" and #r3.Body > 20 then return r3.Body end
+        end
+        return nil
+    end
+    local function tryLoad(src)
+        if type(loadstring) ~= "function" or type(src) ~= "string" then return nil end
+        local fn = loadstring(src)
+        if type(fn) ~= "function" then return nil end
+        local ok, lib = pcall(fn)
+        if ok and type(lib) == "table" then return lib end
+        return nil
+    end
+
+    local done, timedOut = false, false
     task.spawn(function()
-        local ok, lib = pcall(function()
-            if type(loadstring) ~= "function" then return nil end
-            local src
-            local ok1, r1 = pcall(function() return game:HttpGetAsync(url) end)
-            if ok1 and type(r1) == "string" then src = r1 end
-            if not src then
-                local ok2, r2 = pcall(function() return game:HttpGet(url) end)
-                if ok2 and type(r2) == "string" then src = r2 end
+        -- 1) cached copy (instant, works offline)
+        pcall(function()
+            if isfile and readfile and isfile(CACHE_FILE) then
+                local lib = tryLoad(readfile(CACHE_FILE))
+                if lib then IconsV2 = lib end
             end
-            if not src then
-                local req = (syn and syn.request) or request or http_request or (http and http.request)
-                if req then
-                    local ok3, r3 = pcall(req, { Url = url, Method = "GET" })
-                    if ok3 and r3 and r3.Body then src = r3.Body end
+        end)
+        -- 2) download (GitHub raw, then jsDelivr mirror)
+        if not IconsV2 then
+            for _, u in ipairs(URLS) do
+                local src = httpGet(u)
+                local lib = src and tryLoad(src)
+                if lib then
+                    IconsV2 = lib
+                    pcall(function()
+                        if makefolder and isfolder then
+                            if not isfolder("MAKOS") then makefolder("MAKOS") end
+                            if not isfolder("MAKOS/cache") then makefolder("MAKOS/cache") end
+                        end
+                        if writefile then writefile(CACHE_FILE, src) end
+                    end)
+                    break
                 end
             end
-            if not src then return nil end
-            local fn = loadstring(src)
-            if type(fn) ~= "function" then return nil end
-            return fn()
-        end)
-        if ok and type(lib) == "table" then
-            IconsV2 = lib
-            pcall(lib.SetIconsType, "lucide")
         end
+        if IconsV2 then pcall(IconsV2.SetIconsType, "lucide") end
         done = true
+        if timedOut and IconsV2 then
+            task.defer(function() if RefreshIcons then RefreshIcons() end end)
+        end
     end)
-    -- never hang the whole script if GitHub is slow: wait max 4 seconds
+    -- be patient on slow phones (up to 12 s) but never hang forever
     local t0 = os.clock()
-    while not done and os.clock() - t0 < 4 do task.wait(0.05) end
-    if not IconsV2 then warn("[MAKOS] Icon library failed to load - using the built-in icon set instead.") end
+    while not done and os.clock() - t0 < 12 do task.wait(0.05) end
+    if not done then
+        timedOut = true
+        warn("[MAKOS] Icon pack is slow to download - icons will appear as soon as it finishes.")
+    elseif not IconsV2 then
+        warn("[MAKOS] Could not download the icon pack (check HttpGet / internet). Icons show as simple dots until it works.")
+    end
 end
 
--- Built-in icon set (used when the lucide pack has no such name, or fails to load)
-local BuiltinIcons = {
-    home = "rbxassetid://4562959382", dashboard = "rbxassetid://115870883170035", search = "rbxassetid://18733177504",
-    settings = "rbxassetid://4738901432", gear = "rbxassetid://117427252698455", menu = "rbxassetid://10734896206",
-    list = "rbxassetid://10709790373", grid = "rbxassetid://10734950309", sliders = "rbxassetid://10734897102",
-    swords = "rbxassetid://10747384394", sword = "rbxassetid://10747384394", combat = "rbxassetid://10747384394",
-    shield = "rbxassetid://98206735878224", target = "rbxassetid://123292899197910", crosshair = "rbxassetid://10723434538",
-    aim = "rbxassetid://10723434538", bolt = "rbxassetid://79160363518966", lightning = "rbxassetid://125222658692748",
-    zap = "rbxassetid://79160363518966", fire = "rbxassetid://10723415285", flame = "rbxassetid://10723415285",
-    star = "rbxassetid://10734924532", sparkle = "rbxassetid://10723422246", player = "rbxassetid://82179723353246",
-    user = "rbxassetid://10747387118", person = "rbxassetid://77052607579460", users = "rbxassetid://10747387298",
-    team = "rbxassetid://10747387298", group = "rbxassetid://10747387298", eye = "rbxassetid://131012605615689",
-    visible = "rbxassetid://10709790644", visuals = "rbxassetid://10709790644", render = "rbxassetid://10709790644",
-    esp = "rbxassetid://10709790644", eyeoff = "rbxassetid://10709790497", hidden = "rbxassetid://10709790497",
-    globe = "rbxassetid://13567318216", world = "rbxassetid://10709778567", compass = "rbxassetid://10709790373",
-    map = "rbxassetid://84513890895579", move = "rbxassetid://10723422998", arrows = "rbxassetid://10723422998",
-    heart = "rbxassetid://10723415389", like = "rbxassetid://10723415389", bell = "rbxassetid://10723345067",
-    notification = "rbxassetid://10723345067", alert = "rbxassetid://10723345067", info = "rbxassetid://10723415389",
-    about = "rbxassetid://10723415389", help = "rbxassetid://10723415389", warning = "rbxassetid://10747387522",
-    caution = "rbxassetid://10747387522", check = "rbxassetid://5180860280", checkmark = "rbxassetid://5180860280",
-    lock = "rbxassetid://10723417148", unlock = "rbxassetid://10723422607", power = "rbxassetid://10723422754",
-    toggle = "rbxassetid://10723422754", refresh = "rbxassetid://10723417783", folder = "rbxassetid://10709791437",
-    file = "rbxassetid://10709791258", save = "rbxassetid://10709791258", download = "rbxassetid://10709790497",
-    clipboard = "rbxassetid://10709751190", play = "rbxassetid://10723422607", music = "rbxassetid://10723421745",
-    volume = "rbxassetid://10723421745", camera = "rbxassetid://10709778567", image = "rbxassetid://10709791437",
-    clock = "rbxassetid://10723345037", time = "rbxassetid://10723345037", timer = "rbxassetid://10723345037",
-    wrench = "rbxassetid://100244385350031", tool = "rbxassetid://10734950309", code = "rbxassetid://10709751190",
-    terminal = "rbxassetid://10709751190", script = "rbxassetid://10709751190", bug = "rbxassetid://10723415903",
-    debug = "rbxassetid://10723415903", layers = "rbxassetid://10723417148", inventory = "rbxassetid://14118896735",
-    backpack = "rbxassetid://10723415285", box = "rbxassetid://10723415285", package = "rbxassetid://10723415285",
-    gift = "rbxassetid://10723415389", crown = "rbxassetid://10734924532", gem = "rbxassetid://10723421745",
-    coin = "rbxassetid://13522871708", wand = "rbxassetid://10734924532", potion = "rbxassetid://10723415285",
-    skull = "rbxassetid://10747384394", death = "rbxassetid://10747384394", gamepad = "rbxassetid://10723422998",
-    controller = "rbxassetid://10723422998", teleport = "rbxassetid://10090587519", running = "rbxassetid://10723422998",
-    favorite = "rbxassetid://10734924532",
-}
+-- Custom icons only: UI:AddIcon("name", "rbxassetid://123")
+local BuiltinIcons = {}
 
 local IconCache = {}
 local function ResolveIcon(icon)
@@ -241,6 +243,7 @@ end
 local IconFallback = function() end
 
 local function SetIcon(img, icon)
+    if type(icon) == "string" then pcall(function() img:SetAttribute("MakosIcon", icon) end) end
     local r = ResolveIcon(icon)
     if typeof(r) == "table" then
         img.Image = r.Image or ""
@@ -265,7 +268,7 @@ end
 ----------------------------------------------------------------------
 local UI = {
     Theme = nil, Themes = {}, Notifications = 0, IslandOpen = true,
-    Windows = {}, Version = "3.1.0", Window = nil,
+    Windows = {}, Version = "3.2.0", Window = nil,
 }
 local VexUI = { Objects = {}, Listeners = {} }
 
@@ -279,54 +282,63 @@ VexUI.DefaultProps = {
     ScrollingFrame = { BorderSizePixel = 0, ScrollBarThickness = 3, BackgroundTransparency = 1, CanvasSize = UDim2.new() },
 }
 
-local function RGB(r, g, b) return Color3.fromRGB(r, g, b) end
-local function MakeTheme(name, o)
-    return {
-        Name = name,
-        Background = o.WindowBg, SideBar = o.CardBg, Text = o.White, ElementColor = o.Element,
-        Outline = o.Border, Placeholder = o.Placeholder, IconColor = o.White, Accent = o.Accent,
-        SubText = o.TextGray, Dim = o.TextDim, Hover = o.ElementHover, Badge = o.Badge,
-        AccentDim = o.AccentDim, AccentText = o.AccentText,
-        KnobOff = o.KnobOff, KnobOn = o.KnobOn, KnobAccent = o.KnobAccent,
-    }
-end
-local function MiniTheme(name, bg, side, text, element, outline, placeholder, accent)
-    return MakeTheme(name, {
-        WindowBg = bg, CardBg = side, White = text, Element = element, Border = outline, Placeholder = placeholder,
-        Accent = accent, TextGray = text:Lerp(bg, 0.4), TextDim = text:Lerp(bg, 0.55), ElementHover = element:Lerp(text, 0.06),
-        Badge = element:Lerp(text, 0.1), AccentDim = accent:Lerp(bg, 0.75), AccentText = RGB(12, 14, 18),
-        KnobOff = text:Lerp(bg, 0.7), KnobOn = bg, KnobAccent = RGB(12, 14, 18),
-    })
-end
-
 VexUI.Themes = {
-    -- ported from Oxide Hub -------------------------------------------------
-    Dark = MakeTheme("Dark", {
-        WindowBg = RGB(20, 20, 20), CardBg = RGB(24, 24, 24), Border = RGB(35, 35, 35), Element = RGB(31, 31, 31),
-        ElementHover = RGB(38, 38, 38), Badge = RGB(42, 42, 42), White = RGB(255, 255, 255), TextGray = RGB(154, 154, 154),
-        TextDim = RGB(139, 139, 139), KnobOff = RGB(85, 85, 85), KnobOn = RGB(17, 17, 17), Placeholder = RGB(15, 15, 15),
-        Accent = RGB(167, 200, 244), AccentDim = RGB(26, 46, 74), AccentText = RGB(10, 16, 26), KnobAccent = RGB(16, 22, 32),
-    }),
-    Light = MakeTheme("Light", {
-        WindowBg = RGB(245, 245, 245), CardBg = RGB(249, 249, 249), Border = RGB(218, 218, 218), Element = RGB(235, 235, 235),
-        ElementHover = RGB(229, 229, 229), Badge = RGB(224, 224, 224), White = RGB(20, 20, 20), TextGray = RGB(84, 84, 84),
-        TextDim = RGB(105, 105, 105), KnobOff = RGB(150, 150, 150), KnobOn = RGB(250, 250, 250), Placeholder = RGB(210, 210, 210),
-        Accent = RGB(94, 148, 214), AccentDim = RGB(198, 220, 248), AccentText = RGB(255, 255, 255), KnobAccent = RGB(255, 255, 255),
-    }),
-    OLED = MakeTheme("OLED", {
-        WindowBg = RGB(0, 0, 0), CardBg = RGB(5, 5, 5), Border = RGB(25, 25, 25), Element = RGB(12, 12, 12),
-        ElementHover = RGB(20, 20, 20), Badge = RGB(28, 28, 28), White = RGB(255, 255, 255), TextGray = RGB(165, 165, 165),
-        TextDim = RGB(125, 125, 125), KnobOff = RGB(75, 75, 75), KnobOn = RGB(3, 3, 3), Placeholder = RGB(0, 0, 0),
-        Accent = RGB(178, 210, 250), AccentDim = RGB(16, 32, 56), AccentText = RGB(5, 9, 16), KnobAccent = RGB(8, 12, 20),
-    }),
-    -- MAKOS extra palettes --------------------------------------------------
-    Forest = MiniTheme("Forest", RGB(20, 24, 22), RGB(28, 32, 30), RGB(225, 235, 225), RGB(44, 54, 49), RGB(70, 85, 75), RGB(16, 20, 18), RGB(96, 210, 130)),
-    Amethyst = MiniTheme("Amethyst", RGB(18, 14, 24), RGB(27, 21, 36), RGB(240, 235, 250), RGB(40, 32, 52), RGB(70, 55, 95), RGB(14, 10, 20), RGB(176, 124, 240)),
-    Ocean = MiniTheme("Ocean", RGB(8, 16, 24), RGB(12, 24, 36), RGB(225, 240, 250), RGB(24, 44, 64), RGB(46, 80, 110), RGB(6, 12, 18), RGB(56, 189, 248)),
-    Rose = MiniTheme("Rose", RGB(24, 12, 16), RGB(33, 17, 23), RGB(255, 235, 240), RGB(58, 30, 40), RGB(100, 50, 66), RGB(18, 8, 12), RGB(251, 113, 133)),
-    Midnight = MiniTheme("Midnight", RGB(5, 7, 15), RGB(10, 13, 26), RGB(230, 235, 255), RGB(22, 28, 52), RGB(44, 54, 98), RGB(3, 5, 11), RGB(129, 140, 248)),
-    Sunset = MiniTheme("Sunset", RGB(26, 16, 12), RGB(36, 22, 16), RGB(255, 240, 230), RGB(64, 38, 28), RGB(110, 66, 48), RGB(20, 12, 9), RGB(255, 150, 70)),
+    Dark = {
+        Name = "Dark", Background = Color3.fromRGB(10, 10, 10), SideBar = Color3.fromRGB(17, 17, 17),
+        Text = Color3.fromRGB(255, 255, 255), ElementColor = Color3.fromRGB(35, 35, 35),
+        Outline = Color3.fromRGB(55, 55, 55), Placeholder = Color3.fromRGB(10, 10, 10),
+        IconColor = Color3.fromRGB(255, 255, 255), Accent = Color3.fromRGB(104, 136, 255),
+    },
+    Light = {
+        Name = "Light", Background = Color3.fromRGB(245, 245, 245), SideBar = Color3.fromRGB(235, 235, 235),
+        Text = Color3.fromRGB(20, 20, 20), ElementColor = Color3.fromRGB(200, 200, 200),
+        Outline = Color3.fromRGB(200, 200, 200), Placeholder = Color3.fromRGB(180, 180, 180),
+        IconColor = Color3.fromRGB(20, 20, 20), Accent = Color3.fromRGB(59, 110, 240),
+    },
+    Forest = {
+        Name = "Forest", Background = Color3.fromRGB(20, 24, 22), SideBar = Color3.fromRGB(28, 32, 30),
+        Text = Color3.fromRGB(225, 235, 225), ElementColor = Color3.fromRGB(50, 60, 55),
+        Outline = Color3.fromRGB(80, 95, 85), Placeholder = Color3.fromRGB(28, 32, 30),
+        IconColor = Color3.fromRGB(225, 235, 225), Accent = Color3.fromRGB(96, 210, 130),
+    },
+    Amethyst = {
+        Name = "Amethyst", Background = Color3.fromRGB(18, 14, 24), SideBar = Color3.fromRGB(27, 21, 36),
+        Text = Color3.fromRGB(240, 235, 250), ElementColor = Color3.fromRGB(40, 32, 52),
+        Outline = Color3.fromRGB(70, 55, 95), Placeholder = Color3.fromRGB(18, 14, 24),
+        IconColor = Color3.fromRGB(170, 120, 230), Accent = Color3.fromRGB(176, 124, 240),
+    },
+    Ocean = {
+        Name = "Ocean", Background = Color3.fromRGB(8, 16, 24), SideBar = Color3.fromRGB(12, 24, 36),
+        Text = Color3.fromRGB(225, 240, 250), ElementColor = Color3.fromRGB(24, 44, 64),
+        Outline = Color3.fromRGB(46, 80, 110), Placeholder = Color3.fromRGB(8, 16, 24),
+        IconColor = Color3.fromRGB(225, 240, 250), Accent = Color3.fromRGB(56, 189, 248),
+    },
+    Rose = {
+        Name = "Rose", Background = Color3.fromRGB(24, 12, 16), SideBar = Color3.fromRGB(33, 17, 23),
+        Text = Color3.fromRGB(255, 235, 240), ElementColor = Color3.fromRGB(58, 30, 40),
+        Outline = Color3.fromRGB(100, 50, 66), Placeholder = Color3.fromRGB(24, 12, 16),
+        IconColor = Color3.fromRGB(255, 235, 240), Accent = Color3.fromRGB(251, 113, 133),
+    },
+    Midnight = {
+        Name = "Midnight", Background = Color3.fromRGB(5, 7, 15), SideBar = Color3.fromRGB(10, 13, 26),
+        Text = Color3.fromRGB(230, 235, 255), ElementColor = Color3.fromRGB(22, 28, 52),
+        Outline = Color3.fromRGB(44, 54, 98), Placeholder = Color3.fromRGB(5, 7, 15),
+        IconColor = Color3.fromRGB(230, 235, 255), Accent = Color3.fromRGB(129, 140, 248),
+    },
+    Sunset = {
+        Name = "Sunset", Background = Color3.fromRGB(26, 16, 12), SideBar = Color3.fromRGB(36, 22, 16),
+        Text = Color3.fromRGB(255, 240, 230), ElementColor = Color3.fromRGB(64, 38, 28),
+        Outline = Color3.fromRGB(110, 66, 48), Placeholder = Color3.fromRGB(26, 16, 12),
+        IconColor = Color3.fromRGB(255, 240, 230), Accent = Color3.fromRGB(255, 150, 70),
+    },
 }
+for _, t in pairs(VexUI.Themes) do
+    local ac = t.Accent
+    if ac and not t.AccentText then
+        local lum = 0.299 * ac.R + 0.587 * ac.G + 0.114 * ac.B
+        t.AccentText = lum > 0.62 and Color3.fromRGB(14, 16, 20) or Color3.new(1, 1, 1)
+    end
+end
 UI.Themes = VexUI.Themes
 UI.Theme = VexUI.Themes.Dark
 
@@ -744,6 +756,17 @@ local UIScreen = VexUI:Create("ScreenGui", {
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999,
 })
 UIScreen.Parent = GuiParent
+RefreshIcons = function()
+    pcall(function()
+        IconCache = {}
+        for _, d in ipairs(UIScreen:GetDescendants()) do
+            if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+                local n = d:GetAttribute("MakosIcon")
+                if n then SetIcon(d, n) end
+            end
+        end
+    end)
+end
 
 local Island = VexUI:Create("Frame", {
     Parent = UIScreen, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, -70),
@@ -1029,8 +1052,11 @@ local function NewCard(ctx, sizeY, opts)
     opts = opts or {}
     local children = { Corner(14) }
     if not opts.NoStroke then table.insert(children, GStroke()) end
+    -- The card itself is NOT AutomaticSize: its height follows the text container (Inner)
+    -- through Fit(). Anything that animates inside a card (ripples, knobs, overlays) can
+    -- therefore never make the card grow and shrink again.
     local Card = VexUI:Create("Frame", {
-        Parent = ctx.Parent, AutomaticSize = AutoY, ClipsDescendants = true,
+        Parent = ctx.Parent, ClipsDescendants = true,
         BackgroundTransparency = opts.Transparency or 0.5,
         Size = UDim2.new(1, 0, 0, sizeY), LayoutOrder = opts.LayoutOrder or 0,
         BackgroundColor3 = opts.Color,
@@ -1043,6 +1069,15 @@ local function NewCard(ctx, sizeY, opts)
         Utility:ListLayout("V", 1, Enum.VerticalAlignment.Center),
         Utility:Padding({ top = 9, bottom = 9 }),
     })
+    local function Fit()
+        local h = Unscale(Inner.AbsoluteSize.Y)
+        if h and h > 0 then
+            local want = math.max(sizeY, math.ceil(h))
+            if Card.Size.Y.Offset ~= want then Card.Size = UDim2.new(1, 0, 0, want) end
+        end
+    end
+    Inner:GetPropertyChangedSignal("AbsoluteSize"):Connect(Fit)
+    task.defer(Fit)
     return Card, Inner
 end
 
@@ -1287,45 +1322,35 @@ Builders.Toggle = function(ctx, Config)
         return Togglee
     end
 
-    -- Switch mode: classic dark track + a knob that morphs into an accent pill
-    local Card, Inner = NewCard(ctx, Togglee.SizeY, { Reserve = 72 })
+    -- Switch mode: the original VexUI toggle (dark track, ghost knob that fills in when ON)
+    local Card, Inner = NewCard(ctx, Togglee.SizeY, { Reserve = 64 })
     local Title, Desc = Utility:ElText(Inner, Togglee.Title, Togglee.Desc)
 
-    local Track = VexUI:Create("Frame", {
-        Parent = Card, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0),
-        Size = UDim2.new(0, 44, 0, 24), BackgroundTransparency = 0.35,
-        ThemeID = { BackgroundColor3 = "Placeholder" },
-    }, { Corner(12) })
-    local TrackStroke = VexUI:Create("UIStroke", {
-        Parent = Track, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Transparency = 0.2,
-        ThemeID = { Color = "Outline" },
-    })
-    local Knob = VexUI:Create("Frame", {
-        Parent = Track, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 4, 0.5, 0),
-        Size = UDim2.new(0, 16, 0, 16), BackgroundTransparency = 0.7, ZIndex = 3,
-        ThemeID = { BackgroundColor3 = "Text" },
-    }, { Corner(6) })
-    local KnobCorner = Knob:FindFirstChildOfClass("UICorner")
-    local KnobGlow = VexUI:Create("UIStroke", {
-        Parent = Knob, Thickness = 2, Transparency = 1, ThemeID = { Color = "Accent" },
-    })
-
-    local TRG = VexUI:Create("TextButton", { Parent = Card, Size = UDim2.new(1, 0, 1, 0), ZIndex = 5 })
+    local TRG = VexUI:Create("TextButton", { Parent = Card, Size = UDim2.new(1, 0, 1, 0), ZIndex = 25 })
     HoverEffect(TRG, Card, 0.5, 0.38)
 
+    local ToggleV = VexUI:Create("Frame", {
+        Parent = Card, AnchorPoint = Vector2.new(0.96, 0.5), Position = UDim2.new(0.96, 0, 0.5, 0),
+        ClipsDescendants = true, BackgroundTransparency = 0.5, Size = UDim2.new(0, 38, 0, 24), ZIndex = 15,
+        ThemeID = { BackgroundColor3 = "Toggle.Placeholder|Placeholder" },
+    }, {
+        VexUI:Create("Frame", {
+            Name = "Knob", AnchorPoint = Vector2.new(0.96, 0.5), Position = UDim2.new(0, 18, 0.5, 0),
+            ClipsDescendants = true, BackgroundTransparency = 0.8, Size = UDim2.new(0, 15, 0, 15), ZIndex = 15,
+            ThemeID = { BackgroundColor3 = "Toggle.ToggleVal|Text" },
+        }, { VexUI:Create("UICorner", { CornerRadius = UDim.new(0, 32) }) }),
+        VexUI:Create("UICorner", { CornerRadius = UDim.new(0, 12) }),
+    })
+    local Knob = ToggleV:FindFirstChild("Knob")
+
     local Val = (Togglee.Default == true)
-    local function RestSize(v) return v and UDim2.new(0, 26, 0, 16) or UDim2.new(0, 16, 0, 16) end
-    local function RestPos(v) return v and UDim2.new(0, 14, 0.5, 0) or UDim2.new(0, 4, 0.5, 0) end
     local function Visual(v, animate)
-        local d = animate and 0.28 or 0
-        Utility:TweenObject(Knob, {
-            Size = RestSize(v), Position = RestPos(v), BackgroundTransparency = v and 0 or 0.7,
-        }, d, Enum.EasingStyle.Back, DirOut)
-        Utility:TweenObject(KnobCorner, { CornerRadius = UDim.new(0, v and 8 or 6) }, d)
-        Utility:TweenObject(KnobGlow, { Transparency = v and 0.55 or 1 }, d)
-        Utility:TweenObject(TrackStroke, { Transparency = v and 0.3 or 0.2 }, d)
-        VexUI:SetThemeKey(Knob, "BackgroundColor3", v and "Accent" or "Text")
-        VexUI:SetThemeKey(TrackStroke, "Color", v and "Accent" or "Outline")
+        local d = animate and 0.3 or 0
+        if v then
+            Utility:TweenObject(Knob, { Position = UDim2.new(0, 33, 0.5, 0), BackgroundTransparency = 0 }, d, Enum.EasingStyle.Back, DirOut)
+        else
+            Utility:TweenObject(Knob, { Position = UDim2.new(0, 18, 0.5, 0), BackgroundTransparency = 0.8 }, d, Enum.EasingStyle.Back, DirOut)
+        end
     end
 
     function Togglee:SetValue(newValue, silent)
@@ -1339,20 +1364,16 @@ Builders.Toggle = function(ctx, Config)
     function Togglee:Toggle() return Togglee:SetValue(not Val) end
 
     TRG.MouseButton1Down:Connect(function()
-        Utility:TweenObject(Knob, {
-            Size = Val and UDim2.new(0, 30, 0, 16) or UDim2.new(0, 22, 0, 16),
-            Position = Val and UDim2.new(0, 10, 0.5, 0) or UDim2.new(0, 4, 0.5, 0),
-        }, 0.12)
+        Utility:TweenObject(Knob, { Size = UDim2.new(0, 15, 0, 8), BackgroundTransparency = Val and 0 or 0.8 }, 0.15, Enum.EasingStyle.Linear, DirOut)
     end)
     local function release()
-        Utility:TweenObject(Knob, { Size = RestSize(Val), Position = RestPos(Val) }, 0.14)
+        Utility:TweenObject(Knob, { Size = UDim2.new(0, 15, 0, 15), BackgroundTransparency = Val and 0 or 0.8 }, 0.15, Enum.EasingStyle.Linear, DirOut)
     end
     TRG.MouseButton1Up:Connect(release)
     TRG.MouseLeave:Connect(release)
     TRG.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.Touch then release() end end)
     TRG.Activated:Connect(function()
         if Togglee.Locked then return end
-        Ripple(Card)
         Togglee:SetValue(not Val)
     end)
 
@@ -4139,9 +4160,9 @@ function UI:CreateWindow(Config)
     if Config.Stats then Window:SetStats(true) end
 
     -- Loading screen -----------------------------------------------------
-    -- Customise with: LoadingText (title), LoadingSubtitle, LoadingFooter, LoadingIcon,
-    -- LoadingDuration, LoadingBlur, LoadingSound, LoadingOverlayTransparency.
-    -- Disable with LoadingAnimation = false (or Splash = false).
+    -- Customise with: LoadingText (title), LoadingSubtitle, LoadingFooter, LoadingSteps (list of
+    -- status lines), LoadingIcon, LoadingDuration (default 5 s), LoadingBlur, LoadingShowPercent,
+    -- LoadingSound, LoadingOverlayTransparency.  Disable with LoadingAnimation = false.
     local LoadingEnabled = Config.LoadingAnimation
     if LoadingEnabled == nil then LoadingEnabled = (Config.Splash ~= false) end
 
@@ -4151,7 +4172,7 @@ function UI:CreateWindow(Config)
         Main.Visible = true
         Main.Size = UDim2.new(0, Window.Size.X.Offset, 0, 0)
         Main.BackgroundTransparency = 1
-        Utility:TweenObject(Main, { Size = Window.Size }, 0.42, Enum.EasingStyle.Back, DirOut)
+        Utility:TweenObject(Main, { Size = Window.Size }, 0.45, Enum.EasingStyle.Back, DirOut)
         Utility:TweenObject(Main, { BackgroundTransparency = Window.TransparencyNum }, 0.3)
         ResizeHandle.Visible = Window.Resizable
     end
@@ -4167,11 +4188,16 @@ function UI:CreateWindow(Config)
         Main.Visible = false
         ResizeHandle.Visible = false
         local LTitle = tostring(Config.LoadingText or Window.Name)
-        local LSub = tostring(Config.LoadingSubtitle or "LOADING")
+        local LSub = tostring(Config.LoadingSubtitle or "Preparing your hub")
         local LFooter = tostring(Config.LoadingFooter or ("MAKOS UI  v" .. tostring(UI.Version)))
-        local LDur = math.clamp(tonumber(Config.LoadingDuration) or 1.7, 0.6, 10)
-        local LOverlay = math.clamp(tonumber(Config.LoadingOverlayTransparency) or 0.35, 0, 0.9)
+        local LDur = math.clamp(tonumber(Config.LoadingDuration) or 5, 1, 30)
+        local LOverlay = math.clamp(tonumber(Config.LoadingOverlayTransparency) or 0.3, 0, 0.9)
         local LIcon = Config.LoadingIcon or Window.Icon
+        local LShowPct = Config.LoadingShowPercent ~= false
+        local LSteps = Config.LoadingSteps
+        if type(LSteps) ~= "table" or #LSteps == 0 then
+            LSteps = { "Initializing...", "Loading modules...", "Building interface...", "Applying theme...", "Almost ready..." }
+        end
         local finished = false
 
         local function Finish()
@@ -4179,23 +4205,22 @@ function UI:CreateWindow(Config)
             finished = true
             RevealMain()
             local layer, blur, snd = Window._LoaderLayer, Window._LoaderBlur, Window._LoaderSound
-            if layer then Utility:TweenObject(layer, { GroupTransparency = 1 }, 0.4, QuadInOut) end
-            if blur then Utility:TweenObject(blur, { Size = 0 }, 0.4) end
-            if snd then Utility:TweenObject(snd, { Volume = 0 }, 0.35) end
-            task.delay(0.55, CleanLoader)
+            if layer then Utility:TweenObject(layer, { GroupTransparency = 1 }, 0.45, QuadInOut) end
+            if blur then Utility:TweenObject(blur, { Size = 0 }, 0.45) end
+            if snd then Utility:TweenObject(snd, { Volume = 0 }, 0.4) end
+            task.delay(0.6, CleanLoader)
         end
-        -- failsafe: whatever happens, the window shows up
-        task.delay(LDur + 5, Finish)
+        task.delay(LDur + 6, Finish) -- failsafe: the window always shows up
 
         task.spawn(function()
             local ok, err = pcall(function()
                 local t0 = os.clock()
-                local acc = UI.Theme.Accent or Color3.fromRGB(167, 200, 244)
+                local acc = UI.Theme.Accent or Color3.fromRGB(104, 136, 255)
                 local accDark = acc:Lerp(Color3.new(0, 0, 0), 0.6)
                 local accLight = Color3.new(1, 1, 1)
                 local cam = workspace.CurrentCamera
                 local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-                local sc = math.clamp(math.min(vp.X * 0.92 / 820, 1), 0.35, 1)
+                local sc = math.clamp(math.min(vp.X * 0.92 / 820, vp.Y / 520, 1), 0.35, 1)
                 local function S(n) return math.floor(n * sc + 0.5) end
 
                 local layer = VexUI:Create("CanvasGroup", {
@@ -4228,9 +4253,9 @@ function UI:CreateWindow(Config)
                     end)
                 end
 
-                local function gradient(parent, rot)
+                local function gradient(parent)
                     return VexUI:Create("UIGradient", {
-                        Rotation = rot or 0, Parent = parent,
+                        Parent = parent,
                         Color = ColorSequence.new({
                             ColorSequenceKeypoint.new(0, accDark), ColorSequenceKeypoint.new(0.35, acc),
                             ColorSequenceKeypoint.new(0.5, accLight), ColorSequenceKeypoint.new(0.65, acc),
@@ -4245,25 +4270,25 @@ function UI:CreateWindow(Config)
                         TextScaled = true, TextColor3 = Color3.new(1, 1, 1), TextStrokeColor3 = Color3.new(0, 0, 0),
                         TextStrokeTransparency = 0.5, TextTransparency = 1, ZIndex = 808,
                     })
-                    gradient(lbl, 0)
+                    gradient(lbl)
                     return lbl
                 end
 
                 -- 1) dim + blur, two copies of the title fly in from both sides
-                Utility:TweenObject(layer, { BackgroundTransparency = LOverlay }, 0.25)
-                if Window._LoaderBlur then Utility:TweenObject(Window._LoaderBlur, { Size = 14 }, 0.4) end
-                local leftLbl, rightLbl = sideLabel(0.16), sideLabel(0.84)
-                Utility:TweenObject(leftLbl, { TextTransparency = 0 }, 0.2)
-                task.wait(0.08)
-                Utility:TweenObject(rightLbl, { TextTransparency = 0 }, 0.2)
-                task.wait(math.clamp(LDur * 0.18, 0.2, 0.6))
+                Utility:TweenObject(layer, { BackgroundTransparency = LOverlay }, 0.3)
+                if Window._LoaderBlur then Utility:TweenObject(Window._LoaderBlur, { Size = 16 }, 0.5) end
+                local leftLbl, rightLbl = sideLabel(0.14), sideLabel(0.86)
+                Utility:TweenObject(leftLbl, { TextTransparency = 0 }, 0.25)
+                task.wait(0.1)
+                Utility:TweenObject(rightLbl, { TextTransparency = 0 }, 0.25)
+                task.wait(0.55)
                 if not layer.Parent then return end
 
                 -- 2) they slam together into the big title
                 local center = UDim2.new(0.5, 0, 0.5, -S(8))
-                Utility:TweenObject(leftLbl, { Position = center }, 0.26, Enum.EasingStyle.Quart, DirIn)
-                Utility:TweenObject(rightLbl, { Position = center }, 0.26, Enum.EasingStyle.Quart, DirIn)
-                task.wait(0.26)
+                Utility:TweenObject(leftLbl, { Position = center }, 0.3, Enum.EasingStyle.Quart, DirIn)
+                Utility:TweenObject(rightLbl, { Position = center }, 0.3, Enum.EasingStyle.Quart, DirIn)
+                task.wait(0.3)
                 leftLbl.Visible = false
                 rightLbl.Visible = false
 
@@ -4276,71 +4301,130 @@ function UI:CreateWindow(Config)
                     TextScaled = true, TextColor3 = Color3.new(1, 1, 1), TextStrokeColor3 = Color3.new(0, 0, 0),
                     TextStrokeTransparency = 0.35, ZIndex = 810,
                 })
-                local tagGrad = gradient(tag, 0)
-                Utility:TweenObject(wrap, { Size = UDim2.new(0, S(820), 0, S(140)) }, 0.32, Enum.EasingStyle.Back, DirOut)
+                local tagGrad = gradient(tag)
+                Utility:TweenObject(wrap, { Size = UDim2.new(0, S(820), 0, S(140)) }, 0.36, Enum.EasingStyle.Back, DirOut)
 
-                -- logo icon pops in above the title (your Icon, not a hard-coded logo)
+                -- icon with pulsing rings above the title
+                local iconY = -S(112)
                 if LIcon then
                     local ic = VexUI:Create("ImageLabel", {
-                        Parent = layer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -S(104)),
-                        Size = UDim2.new(0, S(46), 0, S(46)), ImageColor3 = acc, ImageTransparency = 1, ZIndex = 812,
+                        Parent = layer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, iconY),
+                        Size = UDim2.new(0, S(44), 0, S(44)), ImageColor3 = acc, ImageTransparency = 1, ZIndex = 812,
                     })
                     SetIcon(ic, LIcon)
                     local us = VexUI:Create("UIScale", { Scale = 0.4, Parent = ic })
-                    Utility:TweenObject(us, { Scale = 1 }, 0.35, Enum.EasingStyle.Back, DirOut)
-                    Utility:TweenObject(ic, { ImageTransparency = 0 }, 0.25)
+                    Utility:TweenObject(us, { Scale = 1 }, 0.4, Enum.EasingStyle.Back, DirOut)
+                    Utility:TweenObject(ic, { ImageTransparency = 0 }, 0.3)
+                    task.spawn(function()
+                        for _ = 1, math.ceil(LDur / 0.9) + 1 do
+                            if finished or not layer.Parent then return end
+                            local ring = VexUI:Create("Frame", {
+                                Parent = layer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, iconY),
+                                Size = UDim2.new(0, S(44), 0, S(44)), BackgroundTransparency = 1, ZIndex = 811,
+                            }, {
+                                VexUI:Create("UICorner", { CornerRadius = UDim.new(1, 0) }),
+                                VexUI:Create("UIStroke", { Color = acc, Thickness = 2, Transparency = 0.35 }),
+                            })
+                            Utility:TweenObject(ring, { Size = UDim2.new(0, S(110), 0, S(110)) }, 1.1, QuadOut, DirOut)
+                            local st = ring:FindFirstChildOfClass("UIStroke")
+                            if st then Utility:TweenObject(st, { Transparency = 1 }, 1.1) end
+                            task.delay(1.2, function() ring:Destroy() end)
+                            task.wait(0.9)
+                        end
+                    end)
                 end
 
                 -- shimmer sweeping through the title
                 task.spawn(function()
                     local off = -0.5
-                    while layer.Parent and not finished do
+                    local ts = os.clock()
+                    while layer.Parent and not finished and os.clock() - ts < LDur + 2 do
                         off = off + 0.02
                         if off > 1.5 then off = -0.5 end
                         tagGrad.Offset = Vector2.new(off, 0)
                         task.wait()
                     end
                 end)
-                task.wait(0.18)
+                task.wait(0.2)
 
                 -- 3) accent line, subtitle, footer
                 local line = VexUI:Create("Frame", {
-                    Parent = layer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, S(66)),
+                    Parent = layer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, S(64)),
                     Size = UDim2.new(0, 0, 0, 2), BackgroundColor3 = acc, ZIndex = 810,
                 }, { VexUI:Create("UIGradient", {
                     Transparency = NumberSequence.new({
                         NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1),
                     }),
                 }) })
-                Utility:TweenObject(line, { Size = UDim2.new(0, S(380), 0, 2) }, 0.3, Enum.EasingStyle.Quart, DirOut)
+                Utility:TweenObject(line, { Size = UDim2.new(0, S(380), 0, 2) }, 0.35, Enum.EasingStyle.Quart, DirOut)
                 local sub = VexUI:Create("TextLabel", {
-                    Parent = layer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, S(90)),
-                    Size = UDim2.new(0, S(420), 0, 22), Text = string.upper(LSub), Font = Enum.Font.GothamBold,
-                    TextSize = math.max(10, S(16)), TextColor3 = accLight, TextStrokeTransparency = 0.6,
+                    Parent = layer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, S(88)),
+                    Size = UDim2.new(0, S(520), 0, 22), Text = string.upper(LSub), Font = Enum.Font.GothamBold,
+                    TextSize = math.max(10, S(15)), TextColor3 = accLight, TextStrokeTransparency = 0.6,
                     TextTransparency = 1, ZIndex = 810,
                 })
-                Utility:TweenObject(sub, { TextTransparency = 0 }, 0.25)
-                task.wait(0.08)
-                local footer = VexUI:Create("TextLabel", {
-                    Parent = layer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, S(116)),
-                    Size = UDim2.new(0, S(420), 0, 16), Text = LFooter, Font = Enum.Font.GothamMedium,
-                    TextSize = math.max(9, S(11)), TextColor3 = acc, TextStrokeTransparency = 0.7,
-                    TextTransparency = 1, ZIndex = 810,
-                })
-                Utility:TweenObject(footer, { TextTransparency = 0.15 }, 0.25)
+                Utility:TweenObject(sub, { TextTransparency = 0 }, 0.3)
+                task.wait(0.1)
 
-                -- 4) progress bar fills for the rest of the duration
+                -- 4) progress: bar + percent + status steps for the rest of the duration
+                local barY = S(128)
                 local track = VexUI:Create("Frame", {
-                    Parent = layer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, S(144)),
-                    Size = UDim2.new(0, S(240), 0, 3), BackgroundColor3 = Color3.new(1, 1, 1),
-                    BackgroundTransparency = 0.85, ZIndex = 810,
-                }, { Corner(2) })
+                    Parent = layer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, barY),
+                    Size = UDim2.new(0, S(300), 0, 5), BackgroundColor3 = Color3.new(1, 1, 1),
+                    BackgroundTransparency = 0.88, ZIndex = 810,
+                }, { Corner(3) })
                 local fill = VexUI:Create("Frame", {
                     Parent = track, Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = acc, ZIndex = 811,
-                }, { Corner(2) })
-                local left = math.max(0.35, LDur - (os.clock() - t0))
-                Utility:TweenObject(fill, { Size = UDim2.new(1, 0, 1, 0) }, left, Enum.EasingStyle.Quad, DirOut)
-                task.wait(left)
+                }, { Corner(3) })
+                local sheen = VexUI:Create("UIGradient", {
+                    Parent = fill,
+                    Color = ColorSequence.new({
+                        ColorSequenceKeypoint.new(0, acc), ColorSequenceKeypoint.new(0.5, accLight), ColorSequenceKeypoint.new(1, acc),
+                    }),
+                })
+                local status = VexUI:Create("TextLabel", {
+                    Parent = layer, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0.5, -S(150), 0.5, barY + S(20)),
+                    Size = UDim2.new(0, S(240), 0, 16), Text = "", Font = Enum.Font.GothamMedium,
+                    TextSize = math.max(9, S(11)), TextColor3 = acc, TextXAlignment = Left, TextTransparency = 1, ZIndex = 810,
+                })
+                local pct = VexUI:Create("TextLabel", {
+                    Parent = layer, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(0.5, S(150), 0.5, barY + S(20)),
+                    Size = UDim2.new(0, S(60), 0, 16), Text = "0%", Font = Enum.Font.GothamBold,
+                    TextSize = math.max(9, S(11)), TextColor3 = accLight, TextXAlignment = Enum.TextXAlignment.Right,
+                    TextTransparency = 1, Visible = LShowPct, ZIndex = 810,
+                })
+                Utility:TweenObject(pct, { TextTransparency = 0.1 }, 0.3)
+                local footer = VexUI:Create("TextLabel", {
+                    Parent = layer, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, barY + S(52)),
+                    Size = UDim2.new(0, S(520), 0, 16), Text = LFooter, Font = Enum.Font.GothamMedium,
+                    TextSize = math.max(9, S(11)), TextColor3 = accLight, TextTransparency = 1, ZIndex = 810,
+                })
+                Utility:TweenObject(footer, { TextTransparency = 0.55 }, 0.3)
+
+                local barStart = os.clock()
+                local barDur = math.max(1.2, LDur - (barStart - t0))
+                local lastStep = 0
+                while layer.Parent and not finished do
+                    local a = (os.clock() - barStart) / barDur
+                    if a >= 1 then break end
+                    local p = a < 0.5 and (2 * a * a) or (1 - ((-2 * a + 2) ^ 2) / 2)
+                    fill.Size = UDim2.new(p, 0, 1, 0)
+                    sheen.Offset = Vector2.new((a * 3) % 2 - 1, 0)
+                    if LShowPct then pct.Text = string.format("%d%%", math.floor(p * 100 + 0.5)) end
+                    local idx = math.min(#LSteps, math.floor(p * #LSteps) + 1)
+                    if idx ~= lastStep then
+                        lastStep = idx
+                        status.Text = tostring(LSteps[idx])
+                        status.TextTransparency = 1
+                        Utility:TweenObject(status, { TextTransparency = 0.05 }, 0.25)
+                    end
+                    task.wait()
+                end
+                fill.Size = UDim2.new(1, 0, 1, 0)
+                if LShowPct then pct.Text = "100%" end
+                status.Text = "Ready!"
+                status.TextTransparency = 0.05
+                task.wait(0.4)
             end)
             if not ok then warn("[MAKOS] loading screen error: " .. tostring(err)) end
             Finish()
