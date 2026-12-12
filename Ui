@@ -1254,11 +1254,11 @@ z={x}
 end
 
 local dragging=false
-local startInput,isTouch,startPt,startPos,startCenter,target,conn
+local startInput,isTouch,startPt,startPos,startCenter,target,conn,lastPt
 
 local function getPoint()
 if isTouch then
-return Vector2.new(startInput.Position.X,startInput.Position.Y)
+return lastPt
 end
 return e:GetMouseLocation()
 end
@@ -1280,7 +1280,7 @@ if p.CurrentInput==B then
 p.CurrentInput=nil
 end
 if A and typeof(A)=="function"then
-A(false,nil)
+pcall(A,false,nil)
 end
 end
 
@@ -1295,15 +1295,12 @@ end
 dragging=true
 startInput=O
 isTouch=O.UserInputType==Enum.UserInputType.Touch
+lastPt=Vector2.new(O.Position.X,O.Position.Y)
 startPt=getPoint()
 startPos=x.Position
 startCenter=x.AbsolutePosition+x.AbsoluteSize/2
 target=startPos
 p.CurrentInput=B
-
-if A and typeof(A)=="function"then
-A(true,N)
-end
 
 conn=RS.RenderStepped:Connect(function(dt)
 if not dragging then
@@ -1341,6 +1338,10 @@ startPos.Y.Offset+dd.Y
 )
 x.Position=x.Position:Lerp(target,1-math.exp(-dt*34))
 end)
+
+if A and typeof(A)=="function"then
+pcall(A,true,N)
+end
 end
 
 for M,N in pairs(z)do
@@ -1349,11 +1350,19 @@ begin(O,N)
 end)
 end
 
+r.AddSignal(e.InputChanged,function(M)
+if dragging and isTouch and M.UserInputType==Enum.UserInputType.Touch then
+lastPt=Vector2.new(M.Position.X,M.Position.Y)
+end
+end)
+
 r.AddSignal(e.InputEnded,function(M)
 if not dragging then
 return
 end
-if M==startInput or(not isTouch and M.UserInputType==Enum.UserInputType.MouseButton1)then
+if M==startInput
+or(isTouch and M.UserInputType==Enum.UserInputType.Touch)
+or(not isTouch and M.UserInputType==Enum.UserInputType.MouseButton1)then
 stop()
 end
 end)
@@ -15845,8 +15854,8 @@ local b=Instance.new"Frame"
 b.Name="Button"
 b.Size=UDim2.fromOffset(size,size)
 b.Position=ob.Position or UDim2.new(0,14,0.32,0)
-b.BackgroundColor3=OLED
-b.BackgroundTransparency=ob.FillTransparency or 0.1
+b.BackgroundColor3=Color3.fromHex"#06142A"
+b.BackgroundTransparency=ob.FillTransparency or 0
 b.BorderSizePixel=0
 b.Active=true
 b.Parent=g
@@ -15857,7 +15866,7 @@ c.Parent=b
 
 local st=Instance.new"UIStroke"
 st.Color=ob.Color or LIGHT
-st.Thickness=2
+st.Thickness=ob.StrokeThickness or 1
 st.ApplyStrokeMode=Enum.ApplyStrokeMode.Border
 st.Parent=b
 
@@ -15869,11 +15878,27 @@ icon.Size=UDim2.fromScale(0.64,0.64)
 icon.BackgroundTransparency=1
 icon.BorderSizePixel=0
 icon.ScaleType=Enum.ScaleType.Fit
-icon.Image=tostring(ob.Icon or"rbxassetid://109999458073757")
 icon.Parent=b
-if not string.find(icon.Image,"rbx")then
-icon.Image="rbxassetid://"..icon.Image
+
+local function setAsset(label,id)
+id=tostring(id)
+local num=id:match"%d+"
+if not id:find"rbx"and num then
+id="rbxassetid://"..num
 end
+label.Image=id
+task.spawn(function()
+local waited=0
+while waited<3 and label.Parent and not label.IsLoaded do
+task.wait(0.25)
+waited+=0.25
+end
+if label.Parent and not label.IsLoaded and num then
+label.Image=string.format("rbxthumb://type=Asset&id=%s&w=420&h=420",num)
+end
+end)
+end
+setAsset(icon,ob.Icon or"109999458073757")
 
 local sc=Instance.new"UIScale"
 sc.Scale=1
@@ -15993,7 +16018,7 @@ end
 Main:Paragraph{
 Title="Join our Discord",
 Desc="Get updates, support and early access to new features. Join the "..esc(cfg.Author or"RnxDevs").." community.",
-Image="rbxassetid://119731774091515",
+Image="rbxthumb://type=Asset&id=119731774091515&w=420&h=420",
 ImageSize=46,
 Buttons={
 {Title="Join Discord",Icon="log-in",Variant="Primary",Callback=joinDiscord},
