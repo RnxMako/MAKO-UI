@@ -15746,6 +15746,37 @@ table.insert(aa._extraGuis,g)
 return g
 end
 
+local function watchAsset(label,num,onFail)
+task.spawn(function()
+local waited=0
+while waited<3 and label.Parent and not label.IsLoaded do
+task.wait(0.25)
+waited+=0.25
+end
+if label.Parent and not label.IsLoaded and num then
+label.Image=string.format("rbxthumb://type=Asset&id=%s&w=420&h=420",num)
+waited=0
+while waited<4 and label.Parent and not label.IsLoaded do
+task.wait(0.25)
+waited+=0.25
+end
+if label.Parent and not label.IsLoaded and onFail then
+pcall(onFail)
+end
+end
+end)
+end
+
+local function setAsset(label,id,onFail)
+id=tostring(id)
+local num=id:match"%d+"
+if not id:find"rbx"and num then
+id="rbxassetid://"..num
+end
+label.Image=id
+watchAsset(label,num,onFail)
+end
+
 -- version + status pills in the topbar
 if cfg.Version then
 local ok=pcall(function()
@@ -15880,25 +15911,16 @@ icon.BorderSizePixel=0
 icon.ScaleType=Enum.ScaleType.Fit
 icon.Parent=b
 
-local function setAsset(label,id)
-id=tostring(id)
-local num=id:match"%d+"
-if not id:find"rbx"and num then
-id="rbxassetid://"..num
-end
-label.Image=id
-task.spawn(function()
-local waited=0
-while waited<3 and label.Parent and not label.IsLoaded do
-task.wait(0.25)
-waited+=0.25
-end
-if label.Parent and not label.IsLoaded and num then
-label.Image=string.format("rbxthumb://type=Asset&id=%s&w=420&h=420",num)
-end
+setAsset(icon,ob.Icon or"126294599633309",function()
+local fb=Instance.new"TextLabel"
+fb.BackgroundTransparency=1
+fb.Size=UDim2.fromScale(1,1)
+fb.Text="M"
+fb.Font=Enum.Font.GothamBold
+fb.TextScaled=true
+fb.TextColor3=LIGHT
+fb.Parent=icon
 end)
-end
-setAsset(icon,ob.Icon or"109999458073757")
 
 local sc=Instance.new"UIScale"
 sc.Scale=1
@@ -16018,13 +16040,26 @@ end
 Main:Paragraph{
 Title="Join our Discord",
 Desc="Get updates, support and early access to new features. Join the "..esc(cfg.Author or"RnxDevs").." community.",
-Image="rbxthumb://type=Asset&id=119731774091515&w=420&h=420",
+Image="rbxassetid://117836290420200",
 ImageSize=46,
 Buttons={
 {Title="Join Discord",Icon="log-in",Variant="Primary",Callback=joinDiscord},
 {Title="Copy Invite",Icon="copy",Variant="Secondary",Callback=copyInvite},
 },
 }
+
+task.spawn(function()
+task.wait(0.4)
+local root=win.UIElements and win.UIElements.Main
+if not root then
+return
+end
+for _,d in ipairs(root:GetDescendants())do
+if d:IsA"ImageLabel"and d.Image=="rbxassetid://117836290420200"then
+watchAsset(d,"117836290420200")
+end
+end
+end)
 
 Main:Button{
 Title="Unload Hub",
