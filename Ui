@@ -15352,8 +15352,8 @@ local aq=ai:JSONDecode(a.load'l')
 if aq then
 aa.Version=aq.version
 end
-aa.Name="Mako"
-aa.Creator="RnxDevs"
+aa.MakoName="Mako"
+aa.Developer="RnxDevs"
 
 local ar=a.load'p'
 
