@@ -770,9 +770,9 @@ return x
 end
 
 function r.DisconnectAll()
-for u,v in next,r.Signals do
+for u=#r.Signals,1,-1 do
 local x=table.remove(r.Signals,u)
-x:Disconnect()
+pcall(function()x:Disconnect()end)
 end
 end
 
@@ -1246,109 +1246,123 @@ end
 
 function r.Drag(x,z,A)
 local B=p.GenerateGUID()
-
-local C
-local F=false
-local G,H
-local J
-
-local L={
-CanDraggable=true,
-}
+local RS=game:GetService"RunService"
+local L={CanDraggable=true}
 
 if not z or typeof(z)~="table"then
 z={x}
 end
 
-local function update(M)
-if not F or not L.CanDraggable then
+local dragging=false
+local startInput,isTouch,startPt,startPos,startCenter,target,conn
+
+local function getPoint()
+if isTouch then
+return Vector2.new(startInput.Position.X,startInput.Position.Y)
+end
+return e:GetMouseLocation()
+end
+
+local function stop()
+if not dragging then
 return
 end
-
-local N=M.Position-G
-r.Tween(x,0.02,{
-Position=UDim2.new(
-H.X.Scale,
-H.X.Offset+N.X,
-H.Y.Scale,
-H.Y.Offset+N.Y
-),
-}):Play()
+dragging=false
+if conn then
+conn:Disconnect()
+conn=nil
 end
-
-for M,N in pairs(z)do
-N.InputBegan:Connect(function(O)
-if not L.CanDraggable or F then
-return
+if target and x.Parent then
+x.Position=target
 end
-
-if
-O.UserInputType==Enum.UserInputType.MouseButton1
-or O.UserInputType==Enum.UserInputType.Touch
-then
-if p and p.CurrentInput and p.CurrentInput~=B then
-return
-end
-
-p.CurrentInput=B
-
-F=true
-J=O
-C=N
-G=O.Position
-H=x.Position
-
-if A and typeof(A)=="function"then
-A(true,C)
-end
-end
-end)
-end
-
-e.InputChanged:Connect(function(M)
-if not F then
-return
-end
-if p.CurrentInput and p.CurrentInput~=B then
-return
-end
-
-if J.UserInputType==Enum.UserInputType.MouseButton1 then
-if M.UserInputType==Enum.UserInputType.MouseMovement then
-update(M)
-end
-elseif J.UserInputType==Enum.UserInputType.Touch then
-if M==J then
-update(M)
-end
-end
-end)
-
-e.InputEnded:Connect(function(M)
-if not F or p.CurrentInput~=B then
-return
-end
-
-if
-M==J
-or(
-J.UserInputType==Enum.UserInputType.MouseButton1
-and M.UserInputType==Enum.UserInputType.MouseButton1
-)
-then
+startInput=nil
+if p.CurrentInput==B then
 p.CurrentInput=nil
-F=false
-J=nil
-C=nil
-
+end
 if A and typeof(A)=="function"then
 A(false,nil)
 end
+end
+
+local function begin(O,N)
+if not L.CanDraggable or dragging then
+return
+end
+if O.UserInputType~=Enum.UserInputType.MouseButton1 and O.UserInputType~=Enum.UserInputType.Touch then
+return
+end
+
+dragging=true
+startInput=O
+isTouch=O.UserInputType==Enum.UserInputType.Touch
+startPt=getPoint()
+startPos=x.Position
+startCenter=x.AbsolutePosition+x.AbsoluteSize/2
+target=startPos
+p.CurrentInput=B
+
+if A and typeof(A)=="function"then
+A(true,N)
+end
+
+conn=RS.RenderStepped:Connect(function(dt)
+if not dragging then
+return
+end
+if not x.Parent then
+stop()
+return
+end
+if isTouch then
+local st=startInput.UserInputState
+if st==Enum.UserInputState.End or st==Enum.UserInputState.Cancel then
+stop()
+return
+end
+elseif not e:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)then
+stop()
+return
+end
+
+local d=getPoint()-startPt
+local cam=workspace.CurrentCamera
+local vp=cam and cam.ViewportSize or Vector2.new(1920,1080)
+local mx=math.min(60,x.AbsoluteSize.X/2)
+local my=math.min(40,x.AbsoluteSize.Y/2)
+local c=startCenter+d
+c=Vector2.new(math.clamp(c.X,mx,vp.X-mx),math.clamp(c.Y,my,vp.Y-my))
+local dd=c-startCenter
+
+target=UDim2.new(
+startPos.X.Scale,
+startPos.X.Offset+dd.X,
+startPos.Y.Scale,
+startPos.Y.Offset+dd.Y
+)
+x.Position=x.Position:Lerp(target,1-math.exp(-dt*34))
+end)
+end
+
+for M,N in pairs(z)do
+r.AddSignal(N.InputBegan,function(O)
+begin(O,N)
+end)
+end
+
+r.AddSignal(e.InputEnded,function(M)
+if not dragging then
+return
+end
+if M==startInput or(not isTouch and M.UserInputType==Enum.UserInputType.MouseButton1)then
+stop()
 end
 end)
 
 function L.Set(M,N)
 L.CanDraggable=N
+if not N then
+stop()
+end
 end
 
 return L
@@ -4027,52 +4041,59 @@ return{
 Mako={
 Name="Mako",
 
-Accent=Color3.fromHex"#14111d",
-Dialog=Color3.fromHex"#181523",
-Outline=Color3.fromHex"#FFFFFF",
-Text=Color3.fromHex"#F4F2FA",
-Placeholder=Color3.fromHex"#8C879C",
-Background=Color3.fromHex"#0E0C14",
-Button=Color3.fromHex"#8B5CF6",
-Icon=Color3.fromHex"#A9A4BC",
-Toggle=Color3.fromHex"#8B5CF6",
-Slider=Color3.fromHex"#8B5CF6",
-Checkbox=Color3.fromHex"#8B5CF6",
-Primary=Color3.fromHex"#8B5CF6",
-SliderIcon=Color3.fromHex"#A9A4BC",
+Accent=Color3.fromHex"#03070D",
+Dialog=Color3.fromHex"#050B14",
+Outline=Color3.fromHex"#5CC8FF",
+Text=Color3.fromHex"#EAF6FF",
+Placeholder=Color3.fromHex"#6F93B3",
+Background=Color3.fromHex"#000000",
+Button=Color3.fromHex"#38B6FF",
+Icon=Color3.fromHex"#8CCBF5",
+Toggle=Color3.fromHex"#38B6FF",
+Slider=Color3.fromHex"#38B6FF",
+Checkbox=Color3.fromHex"#38B6FF",
+Primary=Color3.fromHex"#38B6FF",
+SliderIcon=Color3.fromHex"#8CCBF5",
 
-PanelBackground=Color3.fromHex"#FFFFFF",
-PanelBackgroundTransparency=0.97,
+PanelBackground=Color3.fromHex"#071A33",
+PanelBackgroundTransparency=0.55,
 
 LabelBackground=Color3.fromHex"#000000",
-LabelBackgroundTransparency=0.75,
+LabelBackgroundTransparency=0.6,
 
-ElementBackground=Color3.fromHex"#1A1726",
-ElementBackgroundTransparency=0.1,
+ElementBackground=Color3.fromHex"#06142A",
+ElementBackgroundTransparency=0,
 
-TabBackgroundActive=Color3.fromHex"#8B5CF6",
-TabBackgroundActiveTransparency=0.12,
-TabBackgroundHover=Color3.fromHex"#FFFFFF",
-TabBackgroundHoverTransparency=0.94,
-TabTextTransparency=0.35,
+TabBackgroundActive=Color3.fromHex"#0B2F66",
+TabBackgroundActiveTransparency=0,
+TabBackgroundHover=Color3.fromHex"#0B2F66",
+TabBackgroundHoverTransparency=0.6,
+TabTextTransparency=0.3,
 TabTextTransparencyActive=0,
-TabIconTransparency=0.45,
+TabIconTransparency=0.4,
 TabIconTransparencyActive=0,
+TabBorder=Color3.fromHex"#5CC8FF",
 TabBorderTransparency=1,
-TabBorderTransparencyActive=1,
+TabBorderTransparencyActive=0.5,
 
-SectionBox=Color3.fromHex"#FFFFFF",
-SectionBoxTransparency=0.96,
-SectionBoxBorder=Color3.fromHex"#FFFFFF",
-SectionBoxBorderTransparency=0.9,
-SectionBoxBackground=Color3.fromHex"#FFFFFF",
-SectionBoxBackgroundTransparency=0.97,
+SectionBox=Color3.fromHex"#0B2F66",
+SectionBoxTransparency=0.6,
+SectionBoxBorder=Color3.fromHex"#5CC8FF",
+SectionBoxBorderTransparency=0.65,
+SectionBoxBackground=Color3.fromHex"#06142A",
+SectionBoxBackgroundTransparency=0,
 
-SearchBarBorder=Color3.fromHex"#FFFFFF",
-SearchBarBorderTransparency=0.9,
-WindowSearchBarBackground=Color3.fromHex"#1A1726",
+SearchBarBorder=Color3.fromHex"#5CC8FF",
+SearchBarBorderTransparency=0.65,
+WindowSearchBarBackground=Color3.fromHex"#06142A",
 
-NotificationBorderTransparency=0.88,
+Notification=Color3.fromHex"#03070D",
+NotificationBorder=Color3.fromHex"#5CC8FF",
+NotificationBorderTransparency=0.6,
+
+DropdownTabBackground=Color3.fromHex"#0B2F66",
+DropdownBackground=Color3.fromHex"#03070D",
+DropdownTabBorder=Color3.fromHex"#5CC8FF",
 },
 
 Dark={
@@ -7220,6 +7241,16 @@ end)
 end
 end
 
+if ai.Type=="Toggle"or ai.Type=="Checkbox"then
+pcall(function()
+aa.AddSignal(ai.ToggleFrame.UIElements.Main.MouseButton1Click,function()
+if aj then
+ai:Set(not ai.Value,nil,ah.Window.NewElements)
+end
+end)
+end)
+end
+
 return ai.__type,ai
 end
 
@@ -7256,9 +7287,9 @@ Callback=ak.Callback or function()end,
 UIElements={},
 IsFocusing=false,
 
-Width=ak.Width or 130,
+Width=ak.Width or 170,
 TextBoxWidth=ak.Window.NewElements and 40 or 30,
-ThumbSize=13,
+ThumbSize=16,
 IconSize=26,
 }
 if al.Icons=={}then
@@ -7347,7 +7378,7 @@ Tags=ak.Tags,
 
 al.UIElements.SliderIcon=ae.NewRoundFrame(99,"Squircle",{
 ImageTransparency=0.95,
-Size=UDim2.new(1,not al.IsTextbox and-aw or(-al.TextBoxWidth-8),0,4),
+Size=UDim2.new(1,not al.IsTextbox and-aw or(-al.TextBoxWidth-8),0,6),
 AnchorPoint=Vector2.new(0.5,0.5),
 Position=UDim2.new(0.5,0,0.5,0),
 Name="Frame",
@@ -7395,6 +7426,7 @@ AnchorPoint=Vector2.new(1,0.5),
 BackgroundTransparency=1,
 Parent=al.SliderFrame.UIElements.Main,
 },{
+af("UISizeConstraint",{MinSize=Vector2.new(0,38)}),
 af("UIListLayout",{
 Padding=UDim.new(0,al.Title~=nil and 8 or 12),
 FillDirection="Horizontal",
@@ -7522,7 +7554,7 @@ if
 (
 f.UserInputType==Enum.UserInputType.MouseButton1
 or f.UserInputType==Enum.UserInputType.Touch
-)and aB==f
+)and(aB==f or(aB.UserInputType==Enum.UserInputType.MouseButton1 and f.UserInputType==Enum.UserInputType.MouseButton1))
 then
 an:Disconnect()
 ao:Disconnect()
@@ -13095,14 +13127,14 @@ Topbar=av.Topbar or{Height=52,ButtonsType="Default"},
 Size=av.Size,
 
 MinSize=av.MinSize or Vector2.new(560,350),
-MaxSize=av.MaxSize or Vector2.new(960,640),
+MaxSize=av.MaxSize or Vector2.new(1040,700),
 
 TopBarButtonIconSize=av.TopBarButtonIconSize,
 
 ToggleKey=av.ToggleKey,
 ElementsRadius=av.ElementsRadius,
 Radius=av.Radius or 14,
-Transparent=av.Transparent~=false,
+Transparent=av.Transparent or false,
 HideSearchBar=av.HideSearchBar==true,
 ScrollBarEnabled=av.ScrollBarEnabled or false,
 SideBarWidth=av.SideBarWidth or 190,
@@ -13124,7 +13156,7 @@ Parent=av.Parent,
 Destroyed=false,
 IsFullscreen=false,
 CanResize=av.Resizable~=false,
-IsOpenButtonEnabled=true,
+IsOpenButtonEnabled=false,
 
 CurrentConfig=nil,
 ConfigManager=nil,
@@ -13155,11 +13187,11 @@ aw.UICorner=aw.Radius
 aw.TopBarButtonIconSize=aw.TopBarButtonIconSize or(aw.Topbar.ButtonsType=="Mac"and 11 or 16)
 
 aw.ElementConfig={
-UIPadding=(aw.NewElements and 10 or 13),
+UIPadding=(aw.NewElements and 11 or 15),
 UICorner=aw.ElementsRadius or(aw.NewElements and 23 or 16),
 }
 
-local ax=aw.Size or UDim2.new(0,740,0,480)
+local ax=aw.Size or UDim2.new(0,800,0,520)
 aw.Size=UDim2.new(
 ax.X.Scale,
 math.clamp(ax.X.Offset,aw.MinSize.X,aw.MaxSize.X),
@@ -14661,30 +14693,27 @@ aw.CurrentConfig=F
 end
 
 do
-local C=40
-local F=al.ViewportSize
+local function updateScale()
+if aw.Destroyed or aw.IsFullscreen or not aw.AutoScale then
+return
+end
+local cam=workspace.CurrentCamera
+if not cam then
+return
+end
+local F=cam.ViewportSize
 local G=Vector2.new(aw.Size.X.Offset,aw.Size.Y.Offset)
-
-if not aw.IsFullscreen and aw.AutoScale then
-local H=F.X-(C*2)
-local J=F.Y-(C*2)
-
-local L=H/G.X
-local M=J/G.Y
-
-local N=math.min(L,M)
-
-local O=0.3
-local P=1.0
-
-local Q=math.clamp(N,O,P)
-
+local m=36
+local Q=math.clamp(math.min((F.X-m*2)/G.X,(F.Y-m*2)/G.Y),0.3,1.1)
 local R=aw:GetUIScale()or 1
-local S=0.05
-
-if math.abs(Q-R)>S then
+if math.abs(Q-R)>0.02 then
 aw:SetUIScale(Q)
 end
+end
+updateScale()
+local cam=workspace.CurrentCamera
+if cam then
+an.AddSignal(cam:GetPropertyChangedSignal"ViewportSize",updateScale)
 end
 end
 
@@ -15348,6 +15377,31 @@ end)
 
 local ap=ak.LocalPlayer or nil
 
+aa._cleanups={}
+aa._extraGuis={}
+aa.Unloaded=false
+
+do
+local mkEnv=(getgenv and getgenv())or _G
+local mkOld=mkEnv.MakoLib
+if mkOld and mkOld~=aa and type(mkOld.Unload)=="function"then
+pcall(function()mkOld:Unload()end)
+end
+mkEnv.MakoLib=aa
+end
+
+do
+local mkUIS=game:GetService"UserInputService"
+table.insert(aa._cleanups,mkUIS.InputEnded:Connect(function(mkInput)
+if mkInput.UserInputType==Enum.UserInputType.MouseButton1 or mkInput.UserInputType==Enum.UserInputType.Touch then
+task.defer(function()
+task.wait()
+aa.CurrentInput=nil
+end)
+end
+end))
+end
+
 local aq=ai:JSONDecode(a.load'l')
 if aq then
 aa.Version=aq.version
@@ -15576,6 +15630,403 @@ as.Themes=aa.Themes
 aa:SetTheme"Mako"
 aa:SetLanguage(as.Language)
 
+function aa.AddCleanup(self,item)
+table.insert(aa._cleanups,item)
+return item
+end
+aa.OnUnload=aa.AddCleanup
+
+function aa.IsUnloaded(self)
+return aa.Unloaded
+end
+
+function aa.Unload(self)
+if aa.Unloaded then
+return
+end
+aa.Unloaded=true
+
+local list=aa._cleanups
+for i=#list,1,-1 do
+local c=list[i]
+pcall(function()
+local t=typeof(c)
+if t=="function"then
+c()
+elseif t=="RBXScriptConnection"then
+c:Disconnect()
+elseif t=="Instance"then
+c:Destroy()
+elseif t=="thread"then
+task.cancel(c)
+elseif type(c)=="table"and type(c.Destroy)=="function"then
+c:Destroy()
+end
+end)
+end
+table.clear(list)
+
+for _,g in ipairs(aa._extraGuis)do
+pcall(function()g:Destroy()end)
+end
+table.clear(aa._extraGuis)
+
+local w=aa.Window
+aa.Window=nil
+if w then
+pcall(function()w:Destroy()end)
+end
+
+task.delay(0.8,function()
+for _,g in ipairs{aa.ScreenGui,aa.NotificationGui,aa.DropdownGui,aa.TooltipGui}do
+pcall(function()g:Destroy()end)
+end
+pcall(as.DisconnectAll)
+end)
+
+local env=(getgenv and getgenv())or _G
+if env.MakoLib==aa then
+env.MakoLib=nil
+end
+end
+
+function aa.MakoSetup(win,cfg)
+cfg=cfg or{}
+
+local function svc(n)
+local s=game:GetService(n)
+if cloneref then
+local ok,c=pcall(cloneref,s)
+if ok and c then
+return c
+end
+end
+return s
+end
+
+local Players=svc"Players"
+local RunService=svc"RunService"
+local UIS=svc"UserInputService"
+local Stats=svc"Stats"
+local HttpService=svc"HttpService"
+local Market=svc"MarketplaceService"
+local TweenService=svc"TweenService"
+local lp=Players.LocalPlayer
+
+local guiParent=(aa.ScreenGui and aa.ScreenGui.Parent)or(gethui and gethui())or lp:WaitForChild"PlayerGui"
+local protect=protectgui or(syn and syn.protect_gui)or function()end
+
+local LIGHT=Color3.fromHex"#5CC8FF"
+local DARKBLUE=Color3.fromHex"#0B2F66"
+local OLED=Color3.fromHex"#02050A"
+
+local function esc(v)
+return(tostring(v):gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;"))
+end
+
+local function mkGui(name,order)
+local g=Instance.new"ScreenGui"
+g.Name=name
+g.ResetOnSpawn=false
+g.IgnoreGuiInset=true
+g.DisplayOrder=order
+g.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+pcall(protect,g)
+g.Parent=guiParent
+table.insert(aa._extraGuis,g)
+return g
+end
+
+-- version + status pills in the topbar
+if cfg.Version then
+local ok=pcall(function()
+win:Tag{Title=tostring(cfg.Version),Icon="tag",Color=DARKBLUE}
+end)
+if not ok then
+pcall(function()
+win:Tag{Title=tostring(cfg.Version),Color=DARKBLUE}
+end)
+end
+end
+if cfg.Status~=false then
+local ok,tag=pcall(function()
+return win:Tag{Title=tostring(cfg.Status or"Idle"),Icon="circle",Color=DARKBLUE}
+end)
+if not(ok and tag)then
+ok,tag=pcall(function()
+return win:Tag{Title=tostring(cfg.Status or"Idle"),Color=DARKBLUE}
+end)
+end
+if ok and tag then
+win.StatusTag=tag
+end
+end
+function win.SetStatus(_,text,color)
+if win.StatusTag then
+pcall(function()
+win.StatusTag:SetTitle(tostring(text))
+win.StatusTag:SetColor(color or DARKBLUE)
+end)
+end
+end
+
+-- FPS / Ping overlay (top center, automatic)
+if cfg.FPSOverlay~=false then
+local g=mkGui("Mako/Overlay",1000)
+
+local f=Instance.new"Frame"
+f.Name="FPSPing"
+f.AnchorPoint=Vector2.new(0.5,0)
+f.Position=UDim2.new(0.5,0,0,8)
+f.AutomaticSize=Enum.AutomaticSize.XY
+f.Size=UDim2.fromOffset(0,0)
+f.BackgroundColor3=OLED
+f.BackgroundTransparency=0.12
+f.BorderSizePixel=0
+f.Parent=g
+
+local c=Instance.new"UICorner"
+c.CornerRadius=UDim.new(1,0)
+c.Parent=f
+
+local st=Instance.new"UIStroke"
+st.Color=LIGHT
+st.Thickness=1.5
+st.Transparency=0.2
+st.Parent=f
+
+local pd=Instance.new"UIPadding"
+pd.PaddingLeft=UDim.new(0,14)
+pd.PaddingRight=UDim.new(0,14)
+pd.PaddingTop=UDim.new(0,5)
+pd.PaddingBottom=UDim.new(0,5)
+pd.Parent=f
+
+local t=Instance.new"TextLabel"
+t.BackgroundTransparency=1
+t.AutomaticSize=Enum.AutomaticSize.XY
+t.Size=UDim2.fromOffset(0,0)
+t.RichText=true
+t.Font=Enum.Font.GothamBold
+t.TextSize=14
+t.TextColor3=Color3.new(1,1,1)
+t.Text="FPS --   |   PING --"
+t.Parent=f
+
+local frames,acc=0,0
+table.insert(aa._cleanups,RunService.Heartbeat:Connect(function(dt)
+frames+=1
+acc+=dt
+if acc>=0.5 then
+local fps=math.floor(frames/acc+0.5)
+frames,acc=0,0
+local ping=0
+pcall(function()
+ping=math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()+0.5)
+end)
+local fc=fps>=50 and"#5CFF8A"or fps>=30 and"#FFD25C"or"#FF5C5C"
+local pc=ping<=100 and"#5CFF8A"or ping<=200 and"#FFD25C"or"#FF5C5C"
+t.Text=string.format(
+'<font color="#8CCBF5">FPS</font> <font color="%s">%d</font>   <font color="#3A5F85">|</font>   <font color="#8CCBF5">PING</font> <font color="%s">%d ms</font>',
+fc,fps,pc,ping
+)
+end
+end))
+aa.FPSOverlay=f
+end
+
+-- Open / close button (rounded square, light blue outline, draggable)
+do
+local ob=typeof(cfg.OpenButton)=="table"and cfg.OpenButton or{}
+local g=mkGui("Mako/Toggle",999)
+local size=ob.Size or 56
+
+local b=Instance.new"Frame"
+b.Name="Button"
+b.Size=UDim2.fromOffset(size,size)
+b.Position=ob.Position or UDim2.new(0,14,0.32,0)
+b.BackgroundColor3=OLED
+b.BackgroundTransparency=ob.FillTransparency or 0.1
+b.BorderSizePixel=0
+b.Active=true
+b.Parent=g
+
+local c=Instance.new"UICorner"
+c.CornerRadius=UDim.new(0.28,0)
+c.Parent=b
+
+local st=Instance.new"UIStroke"
+st.Color=ob.Color or LIGHT
+st.Thickness=2
+st.ApplyStrokeMode=Enum.ApplyStrokeMode.Border
+st.Parent=b
+
+local icon=Instance.new"ImageLabel"
+icon.Name="Icon"
+icon.AnchorPoint=Vector2.new(0.5,0.5)
+icon.Position=UDim2.fromScale(0.5,0.5)
+icon.Size=UDim2.fromScale(0.64,0.64)
+icon.BackgroundTransparency=1
+icon.BorderSizePixel=0
+icon.ScaleType=Enum.ScaleType.Fit
+icon.Image=tostring(ob.Icon or"rbxassetid://109999458073757")
+icon.Parent=b
+if not string.find(icon.Image,"rbx")then
+icon.Image="rbxassetid://"..icon.Image
+end
+
+local sc=Instance.new"UIScale"
+sc.Scale=1
+sc.Parent=b
+
+local startPos
+as.Drag(b,{b},function(down)
+if down then
+startPos=b.Position
+TweenService:Create(sc,TweenInfo.new(0.1),{Scale=0.9}):Play()
+else
+TweenService:Create(sc,TweenInfo.new(0.12),{Scale=1}):Play()
+if startPos then
+local dx=b.Position.X.Offset-startPos.X.Offset
+local dy=b.Position.Y.Offset-startPos.Y.Offset
+if math.sqrt(dx*dx+dy*dy)<8 then
+pcall(function()win:Toggle()end)
+end
+end
+startPos=nil
+end
+end)
+aa.OpenButtonFrame=b
+end
+
+-- Main tab (always the first tab, filled automatically)
+if cfg.MainTab~=false then
+local ok,err=pcall(function()
+local Main=win:Tab{Title="Main",Icon="home"}
+win.MainTab=Main
+
+local avatar=string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150",lp.UserId)
+Main:Paragraph{
+Title=esc(lp.DisplayName),
+Desc="@"..esc(lp.Name).."  •  ID "..tostring(lp.UserId),
+Image=avatar,
+ImageSize=46,
+}
+
+local gameIcon
+if game.GameId and game.GameId~=0 then
+gameIcon=string.format("rbxthumb://type=GameIcon&id=%d&w=150&h=150",game.GameId)
+end
+local gameP=Main:Paragraph{
+Title=esc(game.Name),
+Desc="Place ID "..tostring(game.PlaceId),
+Image=gameIcon,
+ImageSize=46,
+}
+task.spawn(function()
+local okInfo,info=pcall(function()
+return Market:GetProductInfo(game.PlaceId)
+end)
+pcall(function()
+local frame=gameP and gameP.ParagraphFrame
+if frame then
+if okInfo and info and info.Name then
+frame:SetTitle(esc(info.Name))
+end
+frame:SetDesc(string.format(
+"Place ID %d  •  %d/%d players",
+game.PlaceId,#Players:GetPlayers(),Players.MaxPlayers
+))
+end
+end)
+end)
+
+local exName,exVer="Unknown",nil
+if identifyexecutor then
+local okEx,n,v=pcall(identifyexecutor)
+if okEx and n then
+exName,exVer=tostring(n),v and tostring(v)or nil
+end
+end
+local device=(UIS.TouchEnabled and not UIS.KeyboardEnabled)and"Mobile"or"PC"
+Main:Paragraph{
+Title="Executor",
+Desc=esc(exName)..(exVer and(" "..esc(exVer))or"").."  •  "..device,
+Image="terminal",
+ImageSize=30,
+}
+
+local invite=tostring(cfg.Discord or"https://discord.gg/YOUR_INVITE")
+local function copyInvite()
+pcall(function()
+if setclipboard then
+setclipboard(invite)
+elseif toclipboard then
+toclipboard(invite)
+end
+end)
+aa:Notify{Title="Discord",Content="Invite link copied to your clipboard.",Duration=4,Icon="check"}
+end
+local function joinDiscord()
+copyInvite()
+local code=invite:match"discord%.gg/([%w%-_]+)"or invite:match"discord%.com/invite/([%w%-_]+)"
+local req=request or http_request or(syn and syn.request)or(fluxus and fluxus.request)
+if req and code then
+pcall(function()
+req{
+Url="http://127.0.0.1:6463/rpc?v=1",
+Method="POST",
+Headers={
+["Content-Type"]="application/json",
+["Origin"]="https://discord.com",
+},
+Body=HttpService:JSONEncode{
+cmd="INVITE_BROWSER",
+args={code=code},
+nonce=HttpService:GenerateGUID(false),
+},
+}
+end)
+end
+end
+
+Main:Paragraph{
+Title="Join our Discord",
+Desc="Get updates, support and early access to new features. Join the "..esc(cfg.Author or"RnxDevs").." community.",
+Image="rbxassetid://119731774091515",
+ImageSize=46,
+Buttons={
+{Title="Join Discord",Icon="log-in",Variant="Primary",Callback=joinDiscord},
+{Title="Copy Invite",Icon="copy",Variant="Secondary",Callback=copyInvite},
+},
+}
+
+Main:Button{
+Title="Unload Hub",
+Desc="Remove the UI and stop every feature. Execute the script again to bring it back.",
+Icon="power",
+Callback=function()
+win:Dialog{
+Title="Unload Hub",
+Content="Are you sure you want to unload the hub? All features and the UI will be removed until you execute the script again.",
+Buttons={
+{Title="No",Variant="Secondary",Callback=function()end},
+{Title="Yes, Unload",Variant="Primary",Callback=function()
+task.delay(0.25,function()
+aa:Unload()
+end)
+end},
+},
+}
+end,
+}
+end)
+if not ok then
+warn("[ Mako ] Main tab failed: "..tostring(err))
+end
+end
+end
+
 function aa.CreateWindow(az,aA)
 local aB=a.load'ae'
 
@@ -15687,30 +16138,7 @@ until b
 end
 
 local h=aB(aA)
-
--- Mako: version pill + live status pill (like "v1.11 | Idle" in the reference UI)
-do
-local pillColor=Color3.fromHex"#2A2540"
-local okColor=Color3.fromHex"#8B5CF6"
-if aA.Version then
-pcall(function()
-h:Tag{Title=tostring(aA.Version),Icon="tag",Color=pillColor}
-end)
-end
-if aA.Status~=false then
-local okS,statusTag=pcall(function()
-return h:Tag{Title=tostring(aA.Status or"Idle"),Icon="circle",Color=pillColor}
-end)
-if okS and statusTag then
-h.StatusTag=statusTag
-function h.SetStatus(_,text,color)
-statusTag:SetTitle(tostring(text))
-if color then statusTag:SetColor(color)else statusTag:SetColor(pillColor)end
-end
-end
-end
-if not h.SetStatus then function h.SetStatus()end end
-end
+aa.MakoSetup(h,aA)
 
 aa.Transparent=aA.Transparent
 aa.Window=h
