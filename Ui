@@ -1834,7 +1834,7 @@ local function IconProperties(ClassName: string, Properties: { [string]: any }):
 end
 
 local function IsFontIcon(Icon: Icon?): boolean
-    return Icon ~= nil and Icon.FontFace ~= nil
+    return Icon ~= nil and Icon.FontFace ~= nil and Icon.Url == nil
 end
 
 local function ImageContent(Icon: Icon?): { [string]: any }
@@ -2139,24 +2139,27 @@ function Library:SetIconModule(module: IconModule)
     SettingsIcon = Library:GetIcon("settings")
 end
 
-local OnlineFetchIcons, OnlineIcons = pcall(function()
-    return (loadstring(
-        game:HttpGet("https://raw.githubusercontent.com/notpoiu/Molto/refs/heads/main/source.lua")
-    ) :: () -> IconModule)()
-end)
+--// Lucide icons: IMAGE sprites only (walang font, walang download/writefile -> iwas crash at "text" icons) \\--
 do
-    if OnlineFetchIcons and OnlineIcons then
-        OnlineIcons.SetProvider("lucide")
-        Library:SetIconModule(OnlineIcons)
-    else
-        OnlineFetchIcons, OnlineIcons = pcall(function()
-            return (loadstring(
-                game:HttpGet("https://raw.githubusercontent.com/notpoiu/lucide-roblox-direct/refs/heads/main/source.lua")
-            ) :: () -> IconModule)()
-        end)
-        
-        if OnlineFetchIcons and OnlineIcons then
-            Library:SetIconModule(OnlineIcons)
+    local function LoadLucide(Url)
+        local Source = game:HttpGet(Url)
+
+        -- patayin ang AssetManager (font + custom spritesheet downloads). Default rbxassetid spritesheets lang gagamitin.
+        Source = Source:gsub("AssetManager%.Supported = Check%b()", "AssetManager.Supported = false", 1)
+
+        return (loadstring(Source) :: () -> IconModule)()
+    end
+
+    local Urls = {
+        "https://raw.githubusercontent.com/notpoiu/lucide-roblox-direct/refs/heads/main/source.lua",
+        "https://raw.githubusercontent.com/deividcomsono/lucide-roblox-direct/refs/heads/main/source.lua",
+    }
+
+    for _, Url in Urls do
+        local Ok, Module = pcall(LoadLucide, Url)
+        if Ok and Module and typeof(Module.GetAsset) == "function" then
+            Library:SetIconModule(Module)
+            break
         end
     end
 end
@@ -3928,13 +3931,7 @@ function Library:AddToggleButton(Info)
             return
         end
 
-        Stroke.Transparency = 0.6
-        PulseTween = TweenService:Create(
-            Stroke,
-            TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-            { Transparency = 0.05 }
-        )
-        PulseTween:Play()
+        TweenService:Create(Stroke, QuickInfo, { Transparency = 0.35 }):Play()
     end
 
     local function UpdateVisual()
@@ -16264,56 +16261,44 @@ function Library:CreateWindow(WindowInfo)
 
         if Library.Animations and Library.Animations.ToggleWindow == true then
             local Toggled = Library.Toggled
-            Fading = true
+            local Scale = MainFrame:FindFirstChildOfClass("UIScale")
+            local Size = MainFrame.AbsoluteSize
 
-            local FadeGroup = New("CanvasGroup", {
-                BackgroundTransparency = 1,
-                GroupTransparency = Toggled and 1 or 0,
-                Name = "MainFade",
-                Size = UDim2.fromScale(1, 1),
-                ZIndex = MainFrame.ZIndex,
-                Parent = ScreenGui,
-            })
+            --// Pop animation (scale lang, mura sa performance) \--
+            if Scale and Size.X > 1 and Size.Y > 1 and Size.X == Size.X and Size.Y == Size.Y then
+                Fading = true
 
-            --// Pop animation around the window center \--
-            local PopScale = New("UIScale", {
-                Scale = Toggled and 0.88 or 1,
-                Parent = FadeGroup,
-            })
-            pcall(function()
-                local Center = MainFrame.AbsolutePosition + MainFrame.AbsoluteSize / 2
-                local Anchor = (Center - FadeGroup.AbsolutePosition) / FadeGroup.AbsoluteSize
-                FadeGroup.AnchorPoint = Anchor
-                FadeGroup.Position = UDim2.fromScale(Anchor.X, Anchor.Y)
-            end)
+                local BaseScale = Library.DPIScale or 1
+                local OriginalAnchor = MainFrame.AnchorPoint
+                local OriginalPosition = MainFrame.Position
+                local Closed = BaseScale * 0.86
 
-            MainFrame.Visible = true
-            MainFrame.Parent = FadeGroup
+                -- i-center ang pivot ng scale
+                MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+                MainFrame.Position = OriginalPosition + UDim2.fromOffset(Size.X / 2, Size.Y / 2)
+                Scale.Scale = Toggled and Closed or BaseScale
+                MainFrame.Visible = true
 
-            task.spawn(function()
-                RunService.Heartbeat:Wait()
-                RunService.Heartbeat:Wait()
+                local Info = Toggled
+                    and TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+                    or TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 
-                local FadeInfo = Toggled
-                    and TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-                    or TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-                local PopInfo = Toggled
-                    and TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-                    or TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+                TweenService:Create(Scale, Info, { Scale = Toggled and BaseScale or Closed }):Play()
 
-                TweenService:Create(FadeGroup, FadeInfo, { GroupTransparency = Toggled and 0 or 1 }):Play()
-                TweenService:Create(PopScale, PopInfo, { Scale = Toggled and 1 or 0.88 }):Play()
-                task.wait(math.max(FadeInfo.Time, PopInfo.Time))
+                task.delay(Info.Time + 0.02, function()
+                    Fading = false
+                    if Library.Unloaded or not MainFrame or not MainFrame.Parent then
+                        return
+                    end
 
-                Fading = false
-                if Library.Unloaded then
-                    return
-                end
-
-                MainFrame.Visible = Library.Toggled
-                MainFrame.Parent = ScreenGui
-                FadeGroup:Destroy()
-            end)
+                    MainFrame.AnchorPoint = OriginalAnchor
+                    MainFrame.Position = OriginalPosition
+                    Scale.Scale = Library.DPIScale or BaseScale
+                    MainFrame.Visible = Library.Toggled
+                end)
+            else
+                MainFrame.Visible = Toggled
+            end
         else
             MainFrame.Visible = Library.Toggled
         end
@@ -16533,6 +16518,9 @@ function Library:CreateWindow(WindowInfo)
 
             local Pos = MainFrame.AbsolutePosition
             local AbsSize = MainFrame.AbsoluteSize
+            if Fading or AbsSize.X <= 1 or AbsSize.Y <= 1 then
+                return
+            end
             local DeltaX = math.clamp(Pos.X, 8, math.max(8, ViewportSize.X - AbsSize.X - 8)) - Pos.X
             local DeltaY = math.clamp(Pos.Y, 8, math.max(8, ViewportSize.Y - AbsSize.Y - 8)) - Pos.Y
             if math.abs(DeltaX) > 0.5 or math.abs(DeltaY) > 0.5 then
