@@ -21,6 +21,44 @@ local gethui = gethui or function()
     return CoreGui
 end
 
+local MarketplaceService = cloneref(game:GetService("MarketplaceService"))
+local HttpService = cloneref(game:GetService("HttpService"))
+
+--// Auto remove the previous MAKO instance (UI + systems + features) \--
+do
+    local Env = getgenv()
+    local Old = Env.MAKO
+
+    if typeof(Old) == "table" and typeof(Old.Unload) == "function" and Old.Unloaded ~= true then
+        local Done = false
+        task.spawn(function()
+            pcall(Old.Unload, Old)
+            Done = true
+        end)
+
+        local Start = os.clock()
+        while not Done and os.clock() - Start < 5 do
+            task.wait()
+        end
+    end
+    Env.MAKO = nil
+
+    --// Leftover GUIs (kung pumalya ang unload) \--
+    local Containers = { CoreGui }
+    pcall(function()
+        table.insert(Containers, gethui())
+    end)
+    for _, Container in Containers do
+        pcall(function()
+            for _, Child in Container:GetChildren() do
+                if (Child.Name == "MAKO" or Child.Name == "MAKOLoading") and Child:IsA("ScreenGui") then
+                    Child:Destroy()
+                end
+            end
+        end)
+    end
+end
+
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local Mouse = cloneref(LocalPlayer:GetMouse())
 
@@ -409,6 +447,14 @@ local Templates = {
 
         --// Responsive \\--
         AutoScale = true,
+
+        --// Auto Main Tab (profile, game, executor, device, discord, unload) \\--
+        AutoMainTab = true,
+        MainTabName = "Main",
+        MainTabIcon = "house",
+        HubName = nil,
+        DiscordInvite = "https://discord.gg/CK5auVtbyB",
+        DiscordIcon = 117836290420200,
 
         ShowMobileButtons = true,
         MobileButtonsSide = "Left",
@@ -11954,6 +12000,338 @@ function Library:Notify(...)
     return Data
 end
 
+--// MAKO Main Tab (auto created by the library) \\--
+local function EscapeRich(Text)
+    return (tostring(Text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+
+local function GetExecutorName()
+    local Ok, Name, Version = pcall(function()
+        if identifyexecutor then
+            return identifyexecutor()
+        end
+        if getexecutorname then
+            return getexecutorname()
+        end
+        return nil
+    end)
+
+    if Ok and Name then
+        return tostring(Name) .. (Version and (" " .. tostring(Version)) or "")
+    end
+    return "Unknown"
+end
+
+local function GetDeviceInfo()
+    local Platform = "Unknown"
+    pcall(function()
+        Platform = UserInputService:GetPlatform().Name
+    end)
+
+    local Consoles = { "XBoxOne", "XBox360", "PS3", "PS4", "PS5", "WiiU", "NX", "Ouya", "AndroidTV", "Chromecast" }
+    if table.find(Consoles, Platform) then
+        return "Console (" .. Platform .. ")", "gamepad-2", "🎮"
+    end
+
+    local IsPhone = Platform == "Android" or Platform == "IOS"
+        or (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled)
+    if IsPhone then
+        local OS = Platform == "IOS" and "iOS" or (Platform == "Android" and "Android" or "Touch")
+        return "Phone (" .. OS .. ")", "smartphone", "📱"
+    end
+
+    local OS = Platform == "OSX" and "macOS" or Platform
+    return "PC (" .. OS .. ")", "monitor", "🖥"
+end
+
+local function MainLabel(Parent, Text, Size, Position, Dimensions, Transparency)
+    return New("TextLabel", {
+        BackgroundTransparency = 1,
+        Text = Text,
+        TextSize = Size,
+        TextTransparency = Transparency or 0,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Position = Position,
+        Size = Dimensions,
+        Parent = Parent,
+    })
+end
+
+local function MainIcon(Parent, IconName, Fallback, Size, Position)
+    local Data
+    pcall(function()
+        Data = Library:GetCustomIcon(IconName)
+    end)
+
+    if Data then
+        return Library:CreateIcon(Data, {
+            Position = Position,
+            Size = UDim2.fromOffset(Size, Size),
+            ImageColor3 = "FontColor",
+            Parent = Parent,
+        })
+    end
+
+    return New("TextLabel", {
+        BackgroundTransparency = 1,
+        Text = Fallback,
+        TextSize = Size - 4,
+        Position = Position,
+        Size = UDim2.fromOffset(Size, Size),
+        Parent = Parent,
+    })
+end
+
+local function MainRow(Parent, Height, Order)
+    local Row = New("Frame", {
+        BackgroundColor3 = "MainColor",
+        LayoutOrder = Order,
+        Size = UDim2.new(1, 0, 0, Height),
+        Parent = Parent,
+    })
+    New("UICorner", { CornerRadius = UDim.new(0, 6), Parent = Row })
+    return Row
+end
+
+local function BuildProfileCard()
+    local Card = New("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+    })
+    New("UIListLayout", { Padding = UDim.new(0, 6), Parent = Card })
+    New("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2), Parent = Card })
+
+    --// User \\--
+    local UserRow = MainRow(Card, 54, 1)
+    local Avatar = New("ImageLabel", {
+        BackgroundColor3 = "BackgroundColor",
+        BackgroundTransparency = 0,
+        Image = "rbxthumb://type=AvatarHeadShot&id=" .. LocalPlayer.UserId .. "&w=150&h=150",
+        Position = UDim2.fromOffset(6, 5),
+        Size = UDim2.fromOffset(44, 44),
+        Parent = UserRow,
+    })
+    New("UICorner", { CornerRadius = UDim.new(1, 0), Parent = Avatar })
+    New("UIStroke", { Color = "AccentColor", Thickness = 1, Parent = Avatar })
+
+    MainLabel(UserRow, "<b>" .. EscapeRich(LocalPlayer.DisplayName) .. "</b>", 16, UDim2.fromOffset(58, 7), UDim2.new(1, -64, 0, 22))
+    MainLabel(UserRow, "@" .. EscapeRich(LocalPlayer.Name), 13, UDim2.fromOffset(58, 28), UDim2.new(1, -64, 0, 18), 0.25)
+
+    --// Game \\--
+    local GameRow = MainRow(Card, 46, 2)
+    local GameIcon = New("ImageLabel", {
+        BackgroundColor3 = "BackgroundColor",
+        BackgroundTransparency = 0,
+        Image = "rbxthumb://type=GameIcon&id=" .. game.GameId .. "&w=150&h=150",
+        Position = UDim2.fromOffset(6, 5),
+        Size = UDim2.fromOffset(36, 36),
+        Parent = GameRow,
+    })
+    New("UICorner", { CornerRadius = UDim.new(0, 8), Parent = GameIcon })
+
+    local GameName = MainLabel(GameRow, "<b>Loading...</b>", 14, UDim2.fromOffset(50, 5), UDim2.new(1, -56, 0, 20))
+    MainLabel(GameRow, "Currently playing", 12, UDim2.fromOffset(50, 25), UDim2.new(1, -56, 0, 16), 0.3)
+
+    task.spawn(function()
+        local Ok, Info = pcall(function()
+            return MarketplaceService:GetProductInfo(game.PlaceId)
+        end)
+        local Name = (Ok and Info and Info.Name) or game.Name
+        if GameName and GameName.Parent then
+            GameName.Text = "<b>" .. EscapeRich(Name) .. "</b>"
+        end
+    end)
+
+    --// Executor \\--
+    local ExecutorRow = MainRow(Card, 30, 3)
+    MainIcon(ExecutorRow, "terminal", "⌨", 18, UDim2.fromOffset(8, 6))
+    MainLabel(ExecutorRow, "Executor: " .. EscapeRich(GetExecutorName()), 13, UDim2.fromOffset(32, 0), UDim2.new(1, -38, 1, 0))
+
+    --// Device \\--
+    local DeviceText, DeviceIcon, DeviceEmoji = GetDeviceInfo()
+    local DeviceRow = MainRow(Card, 30, 4)
+    MainIcon(DeviceRow, DeviceIcon, DeviceEmoji, 18, UDim2.fromOffset(8, 6))
+    MainLabel(DeviceRow, "Device: " .. EscapeRich(DeviceText), 13, UDim2.fromOffset(32, 0), UDim2.new(1, -38, 1, 0))
+
+    return Card
+end
+
+local function BuildDiscordCard(Invite, IconId)
+    local Code = tostring(Invite):match("discord%.gg/([%w%-_]+)") or tostring(Invite):match("discord%.com/invite/([%w%-_]+)") or ""
+
+    local Card = New("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.fromScale(1, 1),
+    })
+    New("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 2), Parent = Card })
+
+    local Icon = New("ImageLabel", {
+        BackgroundColor3 = Color3.fromRGB(88, 101, 242),
+        BackgroundTransparency = 0,
+        Image = "rbxassetid://" .. tostring(IconId),
+        Size = UDim2.fromOffset(44, 44),
+        ScaleType = Enum.ScaleType.Fit,
+        Parent = Card,
+    })
+    New("UICorner", { CornerRadius = UDim.new(0, 10), Parent = Icon })
+
+    MainLabel(Card, "<b>MAKO Community</b>", 16, UDim2.fromOffset(54, 2), UDim2.new(1, -54, 0, 22))
+    MainLabel(Card, "discord.gg/" .. Code, 13, UDim2.fromOffset(54, 24), UDim2.new(1, -54, 0, 18), 0.2)
+
+    local Description = MainLabel(
+        Card,
+        "Join our Discord server to stay updated with the latest MAKO Hub features, newly supported games, and official announcements.",
+        13, UDim2.fromOffset(0, 52), UDim2.new(1, 0, 0, 62), 0.1
+    )
+    Description.TextWrapped = true
+    Description.TextTruncate = Enum.TextTruncate.None
+    Description.TextYAlignment = Enum.TextYAlignment.Top
+
+    return Card
+end
+
+--// Join Discord: copy link + try to open the Discord app (PC) \\--
+function Library:JoinDiscord()
+    local Invite = Library.DiscordInvite or "https://discord.gg/CK5auVtbyB"
+    local IconId = Library.DiscordIcon
+    local Code = tostring(Invite):match("discord%.gg/([%w%-_]+)") or tostring(Invite):match("discord%.com/invite/([%w%-_]+)")
+
+    local Copied = pcall(function()
+        setclipboard(Invite)
+    end)
+
+    local Opened = false
+    local Request = (syn and syn.request) or (typeof(http_request) == "function" and http_request)
+        or (typeof(request) == "function" and request) or (fluxus and fluxus.request)
+    if Request and Code then
+        local Ok, Response = pcall(function()
+            return Request({
+                Url = "http://127.0.0.1:6463/rpc?v=1",
+                Method = "POST",
+                Headers = {
+                    ["Content-Type"] = "application/json",
+                    ["Origin"] = "https://discord.com",
+                },
+                Body = HttpService:JSONEncode({
+                    cmd = "INVITE_BROWSER",
+                    args = { code = Code },
+                    nonce = HttpService:GenerateGUID(false),
+                }),
+            })
+        end)
+        Opened = Ok and typeof(Response) == "table" and (Response.StatusCode == 200 or Response.Success == true)
+    end
+
+    if Opened then
+        Library:Notify({ Title = "Discord", Description = "Opening the invite in your Discord app...", Time = 4, Icon = IconId })
+    elseif Copied then
+        Library:Notify({ Title = "Discord", Description = "Invite link copied! Paste it in your browser or Discord app to join.", Time = 5, Icon = IconId })
+    else
+        Library:Notify({ Title = "Discord", Description = "Your executor can't copy text. Invite: " .. Invite, Time = 8, Icon = IconId })
+    end
+end
+
+function Library:CopyDiscord()
+    local Invite = Library.DiscordInvite or "https://discord.gg/CK5auVtbyB"
+    local Ok = pcall(function()
+        setclipboard(Invite)
+    end)
+    Library:Notify({
+        Title = "Discord",
+        Description = Ok and "Invite link copied to clipboard!" or Invite,
+        Time = 4,
+        Icon = Library.DiscordIcon,
+    })
+end
+
+--// Unload Hub with Yes / No confirmation \\--
+function Library:ConfirmUnload()
+    local Window = Library.Window
+    if not Window or Library.Unloaded or Library.ActiveDialog then
+        return
+    end
+
+    if not Library.Toggled then
+        Library:Toggle(true)
+    end
+
+    Window:AddDialog("MAKO_UnloadDialog", {
+        Title = "Unload " .. tostring(Library.HubName or "Hub") .. "?",
+        Description = "This will close the whole UI, turn off every active feature and restore your game back to normal. You will need to execute the script again to use the hub.",
+        AutoDismiss = true,
+        OutsideClickDismiss = true,
+        FooterButtons = {
+            No = {
+                Title = "No",
+                Variant = "Secondary",
+                Order = 1,
+            },
+            Yes = {
+                Title = "Yes, Unload",
+                Variant = "Destructive",
+                Order = 2,
+                Callback = function(Dialog)
+                    Dialog:Dismiss()
+                    task.delay(0.35, function()
+                        Library:Unload()
+                    end)
+                end,
+            },
+        },
+    })
+end
+
+function Library:BuildMainTab(Window, WindowInfo)
+    Library.HubName = WindowInfo.HubName or WindowInfo.Title
+    Library.DiscordInvite = WindowInfo.DiscordInvite
+    Library.DiscordIcon = WindowInfo.DiscordIcon
+
+    local Tab = Window:AddTab({
+        Name = WindowInfo.MainTabName or "Main",
+        Icon = WindowInfo.MainTabIcon or "house",
+        Description = "Profile, community and hub controls",
+    })
+
+    local ProfileGroup = Tab:AddLeftGroupbox("Profile", "user")
+    ProfileGroup:AddUIPassthrough("MAKO_ProfileCard", { Instance = BuildProfileCard(), Height = 186 })
+
+    local DiscordGroup = Tab:AddRightGroupbox("Discord", "message-circle")
+    DiscordGroup:AddUIPassthrough("MAKO_DiscordCard", {
+        Instance = BuildDiscordCard(WindowInfo.DiscordInvite, WindowInfo.DiscordIcon),
+        Height = 122,
+    })
+    DiscordGroup:AddButton({
+        Text = "Join Discord",
+        Func = function()
+            Library:JoinDiscord()
+        end,
+        Tooltip = "Copies the invite link and tries to open Discord",
+    })
+    DiscordGroup:AddButton({
+        Text = "Copy Invite Link",
+        Func = function()
+            Library:CopyDiscord()
+        end,
+    })
+
+    local HubGroup = Tab:AddRightGroupbox("Hub", "power")
+    HubGroup:AddLabel({
+        Text = "Unloading removes the whole UI, stops every system and turns off all features, returning the game to normal.",
+        DoesWrap = true,
+    })
+    HubGroup:AddButton({
+        Text = "Unload Hub",
+        Risky = true,
+        Func = function()
+            Library:ConfirmUnload()
+        end,
+        Tooltip = "Asks for confirmation first",
+    })
+
+    return Tab
+end
+
 function Library:CreateWindow(WindowInfo)
     WindowInfo = Library:Validate(WindowInfo, Templates.Window)
     local ViewportSize: Vector2 = workspace.CurrentCamera.ViewportSize
@@ -16249,6 +16627,18 @@ function Library:CreateWindow(WindowInfo)
     Window.MainFrame = MainFrame
     Library.Window = Window
 
+    if WindowInfo.AutoMainTab ~= false then
+        local Ok, Result = pcall(Library.BuildMainTab, Library, Window, WindowInfo)
+        if Ok then
+            Window.MainTab = Result
+            Library.MainTab = Result
+        else
+            warn("[MAKO] Failed to build the Main tab: " .. tostring(Result))
+        end
+    else
+        Library.HubName = WindowInfo.HubName or WindowInfo.Title
+    end
+
     return Window
 end
 
@@ -17063,6 +17453,8 @@ function Library:Unload()
 
     Library.Toggle = function(...) end
     Library.ToggleButton = nil
+    Library.MainTab = nil
+    Library.Window = nil
     Library.ScreenGui = nil
     Library.Floats = nil
     Library.Overlay = nil
